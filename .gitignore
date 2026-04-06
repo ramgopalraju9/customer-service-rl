@@ -1,0 +1,27 @@
+# Virtual environments
+rl-cas/
+venv/
+env/
+.env
+
+# Python compilation files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDE and tool files
+.idea/
+.claude/
+.vscode/
+
+# Checkpoints and models
+checkpoints/
+*.pt
+*.pth
+
+# Generated data (optional, but usually good to ignore in Git if large or reproducible)
+# metrics/
+# data/
+
+# MacOS
+.DS_Store

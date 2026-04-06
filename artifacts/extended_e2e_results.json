@@ -1,0 +1,100 @@
+{
+  "timestamp": "2026-04-06",
+  "test_count": 5,
+  "summary": {
+    "resolved": 5,
+    "avg_reward": 35.86,
+    "avg_steps": 3.4,
+    "q_values_always_present": true,
+    "avg_policy_confidence": 1.6699249903361004
+  },
+  "per_query_results": [
+    {
+      "test_name": "Order Status (with ID)",
+      "query": "Where is my order ORD-48291?",
+      "tier": "silver",
+      "final_status": "resolved",
+      "total_reward": 34.6,
+      "steps": 4,
+      "q_values_present": 4,
+      "oracle_consultations": 0,
+      "avg_q_confidence": 1.143662452697754,
+      "action_sequence": [
+        "invoke_order_service",
+        "invoke_logistics_service",
+        "invoke_knowledge_base",
+        "resolve_query"
+      ],
+      "resolution_text_length": 160
+    },
+    {
+      "test_name": "Refund Request",
+      "query": "I want a refund for order ORD-12345",
+      "tier": "gold",
+      "final_status": "resolved",
+      "total_reward": 32.5,
+      "steps": 5,
+      "q_values_present": 5,
+      "oracle_consultations": 0,
+      "avg_q_confidence": 1.4461021423339844,
+      "action_sequence": [
+        "invoke_refund_service",
+        "invoke_customer_service",
+        "invoke_order_service",
+        "invoke_knowledge_base",
+        "resolve_query"
+      ],
+      "resolution_text_length": 94
+    },
+    {
+      "test_name": "Auth Problem",
+      "query": "I can't log in, please reset my password",
+      "tier": "silver",
+      "final_status": "resolved",
+      "total_reward": 37.699999999999996,
+      "steps": 3,
+      "q_values_present": 3,
+      "oracle_consultations": 0,
+      "avg_q_confidence": 1.0273412068684895,
+      "action_sequence": [
+        "invoke_customer_service",
+        "invoke_auth_service",
+        "resolve_query"
+      ],
+      "resolution_text_length": 76
+    },
+    {
+      "test_name": "Policy Question",
+      "query": "What is your return policy?",
+      "tier": "bronze",
+      "final_status": "resolved",
+      "total_reward": 34.699999999999996,
+      "steps": 3,
+      "q_values_present": 3,
+      "oracle_consultations": 0,
+      "avg_q_confidence": 1.1905326843261719,
+      "action_sequence": [
+        "invoke_knowledge_base",
+        "invoke_order_service",
+        "resolve_query"
+      ],
+      "resolution_text_length": 142
+    },
+    {
+      "test_name": "Shipping Tracking",
+      "query": "Where is shipment TRK-421806?",
+      "tier": "gold",
+      "final_status": "resolved",
+      "total_reward": 39.8,
+      "steps": 2,
+      "q_values_present": 2,
+      "oracle_consultations": 0,
+      "avg_q_confidence": 3.5419864654541016,
+      "action_sequence": [
+        "invoke_logistics_service",
+        "resolve_query"
+      ],
+      "resolution_text_length": 139
+    }
+  ]
+}
