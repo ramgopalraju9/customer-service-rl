@@ -1,0 +1,393 @@
+"""
+GeminiDecisionEngine — LLM-powered action selector for the RL agent.
+
+Uses Gemini 2.5 Flash to decide the next action given the current episode
+state. The model receives a structured prompt describing the customer query,
+tools already invoked, their results, and returns a JSON response with
+the chosen action_id and reasoning.
+
+This provides the "intelligent" action-selection path, complementing
+the SAC-trained policy. It can be used for:
+  - Demo / inference mode (replace the trained policy with LLM reasoning)
+  - Warm-start data collection (generate expert trajectories for SAC)
+  - Hybrid mode (LLM proposes, policy verifies)
+"""
+
+import json
+from typing import Dict, List, Optional
+
+from google import genai
+from google.genai import types
+
+from src import logger
+from src.core.constants import (
+    gemini_api_key,
+    llm_model,
+    llm_temperature,
+    llm_max_output_tokens,
+    action_registry,
+    env_action_dim,
+)
+from src.schemas.environment import CustomerServiceState
+
+
+# ── Prompt template ──────────────────────────────────────────────────────────
+
+_SYSTEM_PROMPT = """You are an expert customer service AI agent. Your job is to
+decide the next action to take when handling a customer query. Be conversational,
+helpful, and gather ALL necessary information before resolving.
+
+CANONICAL ACTION REGISTRY (authoritative — only these IDs are valid):
+{actions_list}
+
+CRITICAL RULE: NEVER skip gathering essential information. Ask for it first!
+Example: Order query without order ID → Request the order ID FIRST (action 8),
+then use order_service (action 0).
+
+TOOL SELECTION RULES (In priority order):
+═══════════════════════════════════════════════════════════════════════════════
+
+1. ORDER QUERIES (action 0: invoke_order_service)
+   Triggers: "order", "status", "tracking", "delivery", "where is", "when will"
+   REQUIRED: order_id (ask if missing!)
+   Examples: "Where is my order?", "What's my order status?", "When will it arrive?"
+   Decision: If has order_id → use action 0. Else → use action 8 (ask for it)
+
+2. REFUND QUERIES (action 1: invoke_refund_service)
+   Triggers: "refund", "return", "money back", "reimburse", "cancel"
+   REQUIRED: order_id (ask if missing!)
+   Examples: "Can I get a refund?", "How do I return this?"
+   Decision: If has order_id → use action 1. Else → use action 8 (ask for it)
+
+3. CUSTOMER INFO QUERIES (action 2: invoke_customer_service)
+   Triggers: "account", "profile", "history", "my details"
+   REQUIRED: Usually have customer context
+   Examples: "What's my account status?", "Show my order history"
+   Decision: Use when you need account or history data
+
+4. AUTH / ACCOUNT ACCESS QUERIES (action 3: invoke_auth_service)
+   Triggers: "login", "log in", "password", "2fa", "two-factor",
+             "locked out", "can't access", "reset password", "authenticator"
+   REQUIRED: Customer context first (action 2), then reset (action 3).
+   Examples: "I can't log in", "Reset my password", "2FA broken"
+   Decision: For auth issues, first call action 2 (customer_service) then
+             action 3 (auth_service). Do not skip auth_service on auth queries.
+
+5. SHIPPING QUERIES (action 4: invoke_logistics_service)
+   Triggers: "shipping", "tracking number", "carrier", "delivery date"
+   REQUIRED: tracking_id or order_id (ask if missing!)
+   Examples: "What's my tracking number?", "How long for delivery?"
+   Decision: If has tracking_id → use action 4. Else → use action 8 (ask for it)
+
+6. INVENTORY QUERIES (action 5: invoke_inventory_service)
+   Triggers: "stock", "available", "in stock", "out of stock"
+   REQUIRED: product_id (ask if missing!)
+   Examples: "Is this in stock?", "When will you have more?"
+   Decision: If has product_id → use action 5. Else → use action 8 (ask for it)
+
+7. KNOWLEDGE BASE (action 6: invoke_knowledge_base)
+   Triggers: "policy", "how do", "what is", "FAQ", "rules"
+   REQUIRED: None (general knowledge)
+   Examples: "What's your return policy?", "How do refunds work?"
+   Decision: No required data, use directly for policy questions
+
+═══════════════════════════════════════════════════════════════════════════════
+
+CRITICAL DATA GATHERING LOGIC:
+1. ORDER query mentions "ORD-", order number, or order_id? → HAS DATA → use action 0
+2. ORDER query NO mention of order number? → MISSING DATA → use action 8
+3. REFUND query mentions order_id? → HAS DATA → use action 1
+4. REFUND query NO order_id? → MISSING DATA → use action 8
+5. TRACKING query mentions tracking number? → HAS DATA → use action 4
+6. TRACKING query NO tracking number? → MISSING DATA → use action 8
+
+TERMINAL ACTIONS:
+- action 7 (resolve_query): ONLY after gathering ALL required information
+- action 8 (request_customer_info): Ask for missing order_id, tracking_id, product_id
+- action 9 (route_to_billing): Billing/payment issues
+- action 10 (route_to_tech_support): Technical problems
+- action 11 (escalate_to_human_agent): Complex or unresolvable cases
+
+CONSTRAINTS:
+1. NEVER resolve without required data - ASK FIRST (action 8)
+2. NEVER invoke same tool twice (penalty: -1.0)
+3. ALWAYS gather information first, resolve last
+4. BE CONVERSATIONAL - Make responses helpful and friendly
+
+JSON RESPONSE (REQUIRED — keep reasoning under 25 words, one sentence, no nested quotes):
+{{"action_id": <int>, "reasoning": "<short explanation>"}}
+
+Examples:
+{{"action_id": 8, "reasoning": "Customer asked 'where is my order' but didn't provide order ID. Requesting it now."}}
+{{"action_id": 0, "reasoning": "Customer provided order ID ORD-12921. Fetching order status."}}
+{{"action_id": 7, "reasoning": "Have all required info. Ready to resolve the customer query."}}
+{{"action_id": 6, "reasoning": "Customer asked about return policy (general question). Using knowledge base."}}
+"""
+
+_USER_PROMPT = """CURRENT EPISODE STATE:
+─────────────────────────────────────────────────────────────────────────────
+
+Customer Query: "{query_text}"
+Query Category: {query_category}
+Customer Tier: {customer_tier}
+Urgency Score: {urgency_score:.2f}
+Current Step: {step_count}
+Resolution Status: {resolution_status}
+
+INFORMATION GATHERED SO FAR:
+Tools Already Invoked: {tools_invoked}
+Tool Results Summary: {tool_results_summary}
+
+─────────────────────────────────────────────────────────────────────────────
+
+DECISION NEEDED:
+1. Read the customer query carefully
+2. Identify the PRIMARY intent (order? refund? account? policy?)
+3. Match intent to tool using the decision tree above
+4. If already have enough info → resolve
+5. If missing info → invoke appropriate tool
+6. If query unclear → request more information
+
+What is the NEXT action?"""
+
+
+def _format_actions_list() -> str:
+    """Build human-readable list of actions for the prompt."""
+    lines = []
+    for aid, (atype, aname) in sorted(action_registry.items()):
+        lines.append(f"  {aid}: [{atype}] {aname}")
+    return "\n".join(lines)
+
+
+def _summarise_tool_results(tool_results: List[dict]) -> str:
+    """Create a concise summary of tool results for the prompt."""
+    if not tool_results:
+        return "None yet"
+    summaries = []
+    for tr in tool_results[-5:]:  # Last 5 results max to stay within token budget
+        tool = tr.get("tool", "unknown")
+        result = tr.get("result", {})
+        success = result.get("success", "unknown")
+        summaries.append(f"{tool}: success={success}")
+    return "; ".join(summaries)
+
+
+class GeminiDecisionEngine:
+    """
+    LLM-powered action selector using Gemini 2.5 Flash.
+
+    Args:
+        model:             Gemini model name.
+        api_key:           API key for Gemini.
+        temperature:       Sampling temperature.
+        max_output_tokens: Max tokens in the response.
+    """
+
+    def __init__(
+        self,
+        model: str = llm_model,
+        api_key: str = gemini_api_key,
+        temperature: float = llm_temperature,
+        max_output_tokens: int = llm_max_output_tokens,
+    ):
+        self.model = model
+        self.temperature = temperature
+        self.max_output_tokens = max_output_tokens
+
+        # Initialise Gemini client
+        self.client = genai.Client(api_key=api_key)
+        self._actions_list = _format_actions_list()
+
+        logger.info(
+            f"GeminiDecisionEngine initialised (model={model}, "
+            f"temp={temperature})"
+        )
+
+    def decide(self, state: CustomerServiceState) -> Dict:
+        """
+        Decide the next action given the current episode state.
+
+        Args:
+            state: Current CustomerServiceState from the environment.
+
+        Returns:
+            dict with keys: action_id (int), reasoning (str)
+        """
+        system_prompt = _SYSTEM_PROMPT.format(actions_list=self._actions_list)
+        user_prompt = _USER_PROMPT.format(
+            query_text=state.query_text,
+            query_category=state.query_category,
+            customer_tier=state.customer_tier,
+            urgency_score=state.urgency_score,
+            step_count=state.step_count,
+            resolution_status=state.resolution_status,
+            tools_invoked=", ".join(state.tools_invoked_names) or "None",
+            tool_results_summary=_summarise_tool_results(state.tool_results),
+        )
+
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=self.temperature,
+                    max_output_tokens=self.max_output_tokens,
+                    response_mime_type="application/json",
+                    # Disable Gemini 2.5 Flash "thinking" budget — thinking
+                    # tokens are charged against max_output_tokens and can
+                    # truncate the visible JSON response.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                ),
+            )
+
+            result = self._parse_response(response.text)
+            logger.debug(
+                f"gemini decision: action={result['action_id']} "
+                f"reason={result['reasoning']}"
+            )
+            return result
+
+        except Exception as exc:
+            logger.error(f"gemini decision failed: {exc}")
+            return self._fallback_decision(state)
+
+    def decide_batch(
+        self, states: List[CustomerServiceState]
+    ) -> List[Dict]:
+        """Decide actions for multiple states (sequential for now)."""
+        return [self.decide(state) for state in states]
+
+    # ── Final-answer synthesis ───────────────────────────────────────────
+
+    def synthesize_answer(
+        self,
+        query_text: str,
+        customer_tier: str,
+        tool_results: List[dict],
+        resolution_status: str,
+    ) -> str:
+        """
+        Compose a customer-facing reply from the tool results gathered during
+        the resolution loop. This is what the end user actually reads; the
+        action trace and rewards are internal debugging signal.
+
+        Falls back to a simple template if the LLM call fails.
+        """
+        # Build a compact, structured summary of what the tools returned.
+        tool_summary_lines = []
+        for tr in tool_results:
+            tool_name = tr.get("tool", "unknown")
+            result = tr.get("result", {}) or {}
+            data = result.get("data", result) if isinstance(result, dict) else {}
+            tool_summary_lines.append(f"- {tool_name}: {json.dumps(data, default=str)[:500]}")
+        tool_summary = "\n".join(tool_summary_lines) or "(no tools were invoked)"
+
+        synthesis_prompt = f"""You are a customer service assistant. Compose a SHORT,
+friendly, direct reply to the customer's question using ONLY the data returned
+by the backend tools below. Do not invent information.
+
+CUSTOMER QUERY:
+"{query_text}"
+
+CUSTOMER TIER: {customer_tier}
+RESOLUTION STATUS: {resolution_status}
+
+TOOL RESULTS (authoritative data):
+{tool_summary}
+
+RULES:
+- Answer the customer's question directly in 1-3 sentences.
+- Quote concrete values (order id, status, delivery date, amount, tracking id) when present.
+- Do NOT say "I will check" or "let me look into it" — the data is already here.
+- Do NOT mention tools, actions, or internal systems.
+- If the tool results are empty or irrelevant, politely say you could not find the requested information and suggest next steps.
+
+Reply as plain text, no JSON, no markdown."""
+
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=synthesis_prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.4,
+                    max_output_tokens=1024,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                ),
+            )
+            text = (response.text or "").strip()
+            if text:
+                return text
+        except Exception as exc:
+            logger.error(f"gemini synthesis failed: {exc}")
+
+        # Fallback: template from the last tool result
+        if tool_results:
+            last = tool_results[-1]
+            return (
+                f"Here is what I found from our {last.get('tool', 'system')}: "
+                f"{json.dumps(last.get('result', {}), default=str)[:400]}"
+            )
+        return (
+            "I'm sorry — I wasn't able to gather enough information to answer "
+            "your question right now. Could you share more details, or would "
+            "you like me to connect you with a human agent?"
+        )
+
+    # ── Internal ─────────────────────────────────────────────────────────
+
+    def _parse_response(self, text: str) -> Dict:
+        """Parse Gemini JSON response, validating action_id range."""
+        try:
+            import re
+
+            # Clean up potential markdown code fences
+            cleaned = text.strip()
+
+            # Remove markdown json wrapper: ```json ... ```
+            if "```json" in cleaned:
+                cleaned = cleaned.split("```json", 1)[-1]
+                cleaned = cleaned.split("```", 1)[0]
+            elif cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[1]
+                cleaned = cleaned.rsplit("```", 1)[0]
+
+            # Try to extract JSON from the text if it contains extra content
+            # Look for {...} pattern - handles nested braces properly
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', cleaned)
+            if json_match:
+                cleaned = json_match.group(0)
+
+            cleaned = cleaned.strip()
+
+            data = json.loads(cleaned)
+            action_id = int(data.get("action_id", -1))
+            reasoning = str(data.get("reasoning", ""))
+
+            if not (0 <= action_id < env_action_dim):
+                logger.warning(
+                    f"gemini returned invalid action_id={action_id}, "
+                    f"falling back"
+                )
+                return {"action_id": 7, "reasoning": "invalid action fallback"}
+
+            return {"action_id": action_id, "reasoning": reasoning}
+
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            logger.warning(f"gemini response parse failed: {exc}, text={text[:200]}")
+            return {"action_id": 7, "reasoning": f"parse error fallback: {exc}"}
+
+    @staticmethod
+    def _fallback_decision(state: CustomerServiceState) -> Dict:
+        """
+        Deterministic fallback when Gemini is unavailable.
+
+        Simple heuristic: if no tools invoked yet, start with knowledge base;
+        otherwise resolve.
+        """
+        if len(state.tools_invoked_names) == 0:
+            return {"action_id": 6, "reasoning": "fallback: search KB first"}
+        elif state.query_category == "complex":
+            return {"action_id": 11, "reasoning": "fallback: escalate complex"}
+        else:
+            return {"action_id": 7, "reasoning": "fallback: resolve"}
