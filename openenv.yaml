@@ -1,0 +1,6 @@
+spec_version: 1
+name: rl-cas
+type: space
+runtime: fastapi
+app: src.service.environment.openenv_server:app
+port: 8080

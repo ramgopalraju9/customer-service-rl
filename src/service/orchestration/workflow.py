@@ -2,12 +2,12 @@
 LangGraph Workflow — policy-primary customer service resolution pipeline.
 
 Four-node state graph:
-  1. Triage       — classify the query and assess urgency (Gemini).
+  1. Triage       — classify the query and assess urgency (OpenAI LLM).
   2. SAC Rollout  — trained SAC policy picks every action; env executes.
-  3. Synthesis    — Gemini composes the customer-facing answer from tool results.
+  3. Synthesis    — OpenAI LLM composes the customer-facing answer from tool results.
   4. Escalation   — decide whether to escalate to a human agent.
 
-The SAC agent is the primary decider. Gemini has two narrow roles:
+The SAC agent is the primary decider. The OpenAI LLM has two narrow roles:
   - In-env oracle: called only when the policy selects action 12 (consult_llm).
   - Response synthesis: composes prose from structured tool results.
 """
@@ -19,7 +19,6 @@ from langgraph.graph import StateGraph, END
 
 from src import logger
 from src.core.constants import (
-    env_max_steps,
     orch_max_tool_invocations,
 )
 from src.schemas.environment import CustomerServiceAction
@@ -73,11 +72,11 @@ class WorkflowState(TypedDict):
 # ── Node implementations ────────────────────────────────────────────────────
 
 
-def _build_triage_node(gemini_engine):
+def _build_triage_node(llm_engine):
     """
     Triage node: classify the query category and urgency.
 
-    Uses Gemini to analyse the query and determine:
+    Uses the LLM to analyse the query and determine:
       - What category it falls into
       - How urgent it is
       - Whether it can be auto-resolved or needs routing
@@ -85,7 +84,7 @@ def _build_triage_node(gemini_engine):
     def triage(state: WorkflowState) -> WorkflowState:
         logger.info(f"workflow: triage for query '{state['query_text'][:80]}...'")
 
-        # Use Gemini for classification via a lightweight prompt
+        # Use the LLM engine for classification via a lightweight prompt
         from src.schemas.environment import CustomerServiceState
 
         # Build a minimal state for the engine. query_category must be one
@@ -100,7 +99,7 @@ def _build_triage_node(gemini_engine):
             resolution_status="in_progress",
         )
 
-        decision = gemini_engine.decide(mock_state)
+        decision = llm_engine.decide(mock_state)
 
         # Infer category from the first action the LLM would take. Only
         # actions 0-6 carry intent information; terminal actions (7-11) are
@@ -231,15 +230,15 @@ def _build_sac_rollout_node(sac_agent, env):
     return sac_rollout
 
 
-def _build_synthesis_node(gemini_engine):
+def _build_synthesis_node(llm_engine):
     """
-    Synthesis node: Gemini composes the customer-facing answer from tool results.
+    Synthesis node: LLM composes the customer-facing answer from tool results.
 
-    This is the ONLY place Gemini drives output at inference — the action
+    This is the ONLY place the LLM drives output at inference — the action
     selection is entirely SAC's responsibility.
     """
     def synthesis(state: WorkflowState) -> WorkflowState:
-        state["resolution_text"] = gemini_engine.synthesize_answer(
+        state["resolution_text"] = llm_engine.synthesize_answer(
             query_text=state["query_text"],
             customer_tier=state.get("customer_tier", "bronze"),
             tool_results=state.get("tool_results", []),
@@ -289,23 +288,23 @@ def _build_escalation_node():
 # ── Workflow builder ─────────────────────────────────────────────────────────
 
 
-def create_workflow(sac_agent, env, gemini_engine) -> Any:
+def create_workflow(sac_agent, env, llm_engine) -> Any:
     """
     Build and compile the policy-primary LangGraph workflow.
 
     Args:
-        sac_agent:     Trained SACAgent (primary action selector).
-        env:           CustomerServiceEnvironment (with LLM oracle injected).
-        gemini_engine: GeminiDecisionEngine (triage + synthesis only).
+        sac_agent:  Trained SACAgent (primary action selector).
+        env:        CustomerServiceEnvironment (with LLM oracle injected).
+        llm_engine: OpenAIDecisionEngine (triage + synthesis only).
 
     Returns:
         Compiled LangGraph workflow, callable via .invoke(state_dict).
     """
     graph = StateGraph(WorkflowState)
 
-    graph.add_node("triage", _build_triage_node(gemini_engine))
+    graph.add_node("triage", _build_triage_node(llm_engine))
     graph.add_node("sac_rollout", _build_sac_rollout_node(sac_agent, env))
-    graph.add_node("synthesis", _build_synthesis_node(gemini_engine))
+    graph.add_node("synthesis", _build_synthesis_node(llm_engine))
     graph.add_node("escalation_check", _build_escalation_node())
 
     # triage → sac_rollout → synthesis → escalation_check → END
@@ -318,6 +317,6 @@ def create_workflow(sac_agent, env, gemini_engine) -> Any:
     workflow = graph.compile()
     logger.info(
         "LangGraph workflow compiled "
-        "(triage → sac_rollout → synthesis → escalation)"
+        "(triage → sac_rollout → synthesis → escalation) [OpenAI engine]"
     )
     return workflow

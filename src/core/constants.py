@@ -1,6 +1,8 @@
 """Required constants across the files"""
 
 import os
+from dotenv import load_dotenv
+load_dotenv()
 
 # =============================================================================
 # Application metadata
@@ -16,8 +18,11 @@ port = 8080
 # =============================================================================
 # API Keys
 # =============================================================================
-gemini_api_key = os.getenv("gemini_api_key",
-                           "AIzaSyDoSmnnABVoa9SpEzRjYo2S5bad6NiT5Sc")
+openai_api_key = os.getenv("OPENAI_API_KEY")
+
+# Optional: override to any OpenAI-compatible base URL (e.g. Azure, vLLM,
+# Hugging Face Inference). When unset the standard OpenAI endpoint is used.
+openai_base_url = os.getenv("API_BASE_URL", None)
 
 # =============================================================================
 # Mock business backend (consumed by business tools)
@@ -33,24 +38,27 @@ mock_http_pool_maxsize = 20
 # RL Environment — action / observation space
 # =============================================================================
 env_max_steps = 15
-# Observation layout (10 sub-vectors, summing to env_observation_dim = 95):
-#   query_embedding(64) + tools_invoked(7) + step_number(1) + urgency(1)
-#   + customer_tier(3) + tool_result_count(1) + resolution_confidence(1)
-#   + context_features(4) + oracle_advice(12) + last_tool_failed(1) = 95
+# Observation layout (12 sub-vectors, summing to env_observation_dim = 302):
+#   query_embedding(256) + tools_invoked(7) + tool_result_status(7)
+#   + step_number(1) + urgency(1) + customer_tier(3) + tool_result_count(1)
+#   + resolution_confidence(1) + context_features(4) + category_encoding(8)
+#   + oracle_advice(12) + last_tool_failed(1) = 302
 # The oracle_advice sub-vector is a one-hot over actions 0–11 populated the
 # step AFTER the policy selects action 12 (consult_llm); zero otherwise.
-env_observation_dim = 95
+env_observation_dim = 302
 env_action_dim = 13
 
 # Observation sub-vector sizes (must sum to env_observation_dim)
-obs_query_embedding_dim = 64
+obs_query_embedding_dim = 256  # OpenAI text-embedding-3-small (dimensions=256)
 obs_tools_invoked_dim = 7
+obs_tool_result_status_dim = 7  # per-tool: -1.0 fail, 0.0 uncalled, 1.0 success
 obs_step_number_dim = 1
 obs_urgency_dim = 1
 obs_customer_tier_dim = 3
 obs_tool_result_count_dim = 1
 obs_resolution_confidence_dim = 1
 obs_context_features_dim = 4
+obs_category_encoding_dim = 8  # one-hot over 8 query intent types
 obs_oracle_advice_dim = 12  # one-hot over non-meta actions 0–11
 obs_last_tool_failed_dim = 1  # 1.0 if last tool call returned success=false
 
@@ -158,14 +166,13 @@ query_intent_types = [
 ]
 
 # =============================================================================
-# LLM — Gemini decision engine
+# LLM — OpenAI decision engine
 # =============================================================================
-llm_provider = "gemini"
-llm_model = "gemini-2.5-flash"
+llm_provider = "openai"
+llm_model = os.getenv("MODEL_NAME", "gpt-4o-mini")
+openai_embedding_model = "text-embedding-3-small"
+embedding_cache_file = "data/embeddings_cache.json"
 llm_temperature = 0.3
-# Gemini 2.5 Flash consumes "thinking" tokens inside the output budget before
-# emitting visible text. 256 was too small — JSON responses get truncated
-# mid-string. 1024 leaves headroom for thinking + the JSON response body.
 llm_max_output_tokens = 1024
 
 # =============================================================================

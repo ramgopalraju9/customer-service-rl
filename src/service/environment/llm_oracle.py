@@ -5,7 +5,7 @@ When the policy picks action 12 (consult_llm), the environment calls
 is stored on StateManager.pending_oracle_advice and surfaced as a one-hot
 feature in the NEXT observation, so the policy decides whether to follow.
 
-The oracle reuses `GeminiDecisionEngine` verbatim — we do not re-prompt or
+The oracle reuses `OpenAIDecisionEngine` verbatim — we do not re-prompt or
 retrain. The only behaviour we enforce on top is:
 
   * Recursive consults are forbidden. If the LLM ever returns action_id >= 12
@@ -14,7 +14,7 @@ retrain. The only behaviour we enforce on top is:
 
 Two oracle implementations ship here:
 
-  * GeminiLLMOracle — real Gemini call via the existing decision engine.
+  * OpenAILLMOracle — real OpenAI call via the existing decision engine.
     Used at inference time and in a small fraction of training episodes.
 
   * StubOracle — cheap, deterministic substitute used during most training
@@ -28,7 +28,6 @@ import random
 from typing import Dict
 
 from src import logger
-from src.core.constants import env_action_dim
 from src.schemas.environment import CustomerServiceState
 
 
@@ -39,22 +38,22 @@ class LLMOracle:
         raise NotImplementedError
 
 
-class GeminiLLMOracle(LLMOracle):
-    """Real Gemini-backed oracle reusing GeminiDecisionEngine."""
+class OpenAILLMOracle(LLMOracle):
+    """Real OpenAI-backed oracle reusing OpenAIDecisionEngine."""
 
     # The max non-meta action id the oracle is permitted to return. Recursive
     # consult (action 12) collapses to resolve_query (7).
     _MAX_NON_META_ACTION = 11
     _FALLBACK_ACTION = 7  # resolve_query
 
-    def __init__(self, gemini_engine):
-        self._engine = gemini_engine
+    def __init__(self, llm_engine):
+        self._engine = llm_engine
 
     def suggest(self, state: CustomerServiceState) -> Dict:
         try:
             decision = self._engine.decide(state)
         except Exception as exc:
-            logger.error(f"llm_oracle: gemini call failed ({exc}); falling back")
+            logger.error(f"llm_oracle: openai call failed ({exc}); falling back")
             return {
                 "action_id": self._FALLBACK_ACTION,
                 "reasoning": f"oracle fallback after error: {exc}",
@@ -72,6 +71,11 @@ class GeminiLLMOracle(LLMOracle):
             action_id = self._FALLBACK_ACTION
 
         return {"action_id": action_id, "reasoning": reasoning}
+
+
+# Keep backward-compatible alias so any code still referencing GeminiLLMOracle
+# continues to work without immediate updates.
+GeminiLLMOracle = OpenAILLMOracle
 
 
 class StubOracle(LLMOracle):
@@ -119,18 +123,18 @@ def action_registry_name(action_id: int) -> str:
 
 class ProbabilisticOracle(LLMOracle):
     """
-    Training-time oracle that delegates to GeminiLLMOracle for a fraction of
+    Training-time oracle that delegates to OpenAILLMOracle for a fraction of
     calls and to StubOracle otherwise. Lets the policy see some realistic
-    Gemini noise without paying for Gemini on every episode.
+    LLM noise without paying for API calls on every episode.
     """
 
-    def __init__(self, gemini_oracle: GeminiLLMOracle, stub_oracle: StubOracle, gemini_prob: float = 0.1):
-        self._gemini = gemini_oracle
+    def __init__(self, llm_oracle: OpenAILLMOracle, stub_oracle: StubOracle, llm_prob: float = 0.1):
+        self._llm = llm_oracle
         self._stub = stub_oracle
-        self._gemini_prob = max(0.0, min(1.0, gemini_prob))
+        self._llm_prob = max(0.0, min(1.0, llm_prob))
         self._rng = random.Random(42)
 
     def suggest(self, state: CustomerServiceState) -> Dict:
-        if self._rng.random() < self._gemini_prob:
-            return self._gemini.suggest(state)
+        if self._rng.random() < self._llm_prob:
+            return self._llm.suggest(state)
         return self._stub.suggest(state)

@@ -1,8 +1,8 @@
 """
 Orchestration package — Policy-primary LangGraph workflow.
 
-The SAC policy is the primary decider at inference. Gemini has two roles
-inside the pipeline:
+The SAC policy is the primary decider at inference. The OpenAI-compatible
+decision engine has two roles inside the pipeline:
   1. In-env oracle — called only when the policy selects action 12
      (consult_llm), so the trained agent can delegate ambiguous queries.
   2. Response synthesis — composes the customer-facing answer at the end of
@@ -18,14 +18,14 @@ Usage:
     })
 """
 
-from src.service.orchestration.gemini_engine import GeminiDecisionEngine
+from src.service.orchestration.openai_engine import OpenAIDecisionEngine
 from src.service.orchestration.workflow import create_workflow, WorkflowState
 
 from src.service.business_tools import create_default_tool_executor
 from src.service.data.query_repository import QueryRepository
 from src.service.environment.customer_service_env import CustomerServiceEnvironment
 from src.service.environment.episode_manager import EpisodeManager
-from src.service.environment.llm_oracle import GeminiLLMOracle
+from src.service.environment.llm_oracle import OpenAILLMOracle
 from src.service.environment.observation_builder import ObservationBuilder
 from src.service.environment.reward_calculator import RewardCalculator
 from src.service.training.sac_agent import SACAgent
@@ -37,9 +37,9 @@ def create_orchestration_pipeline(checkpoint_path: str):
 
     Creates:
         SACAgent (loaded from checkpoint) ──┐
-        GeminiDecisionEngine (oracle + synthesiser) ──┤
+        OpenAIDecisionEngine (oracle + synthesiser) ──┤
                                                       ├→ LangGraph Workflow
-        Environment (with Gemini-backed oracle) ──────┘
+        Environment (with OpenAI-backed oracle) ──────┘
 
     Args:
         checkpoint_path: Path to a trained SAC checkpoint. Required — the
@@ -64,10 +64,10 @@ def create_orchestration_pipeline(checkpoint_path: str):
     reward_calculator = RewardCalculator()
     tool_executor = create_default_tool_executor()
 
-    # Single shared Gemini engine — one for the in-env oracle, one for the
+    # Single shared OpenAI engine — reused for the in-env oracle and the
     # workflow's synthesis step. Creating it once avoids duplicate API clients.
-    gemini_engine = GeminiDecisionEngine()
-    llm_oracle = GeminiLLMOracle(gemini_engine)
+    llm_engine = OpenAIDecisionEngine()
+    llm_oracle = OpenAILLMOracle(llm_engine)
 
     # Environment — oracle injected so action 12 (consult_llm) works.
     env = CustomerServiceEnvironment(
@@ -82,4 +82,4 @@ def create_orchestration_pipeline(checkpoint_path: str):
     sac_agent = SACAgent.from_checkpoint(checkpoint_path)
 
     # Build and compile the workflow
-    return create_workflow(sac_agent=sac_agent, env=env, gemini_engine=gemini_engine)
+    return create_workflow(sac_agent=sac_agent, env=env, llm_engine=llm_engine)

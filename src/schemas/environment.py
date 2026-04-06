@@ -17,8 +17,10 @@ from src.core.constants import (
     env_observation_dim,
     obs_query_embedding_dim,
     obs_tools_invoked_dim,
+    obs_tool_result_status_dim,
     obs_customer_tier_dim,
     obs_context_features_dim,
+    obs_category_encoding_dim,
     obs_oracle_advice_dim,
     obs_last_tool_failed_dim,
 )
@@ -58,16 +60,18 @@ class CustomerServiceObservation(Observation):
     """
     Observation returned by reset() and step().
 
-    95-dimensional continuous vector assembled from 10 sub-fields:
-      query_embedding        : 64  (TF-IDF)
+    302-dimensional continuous vector assembled from 12 sub-fields:
+      query_embedding        : 256 (open AI)
       tools_invoked          : 7   (binary per-tool indicator)
+      tool_result_status     : 7   (per-tool: -1 fail / 0 uncalled / 1 success)
       step_number            : 1   (normalised to [0, 1])
       urgency_level          : 1   (normalised)
       customer_tier_encoding : 3   (one-hot bronze/silver/gold)
       tool_result_count      : 1   (normalised)
-      resolution_confidence  : 1   (placeholder)
+      resolution_confidence  : 1   (required_tools_called / required_tools)
       context_features       : 4
-      oracle_advice          : 12  (one-hot over actions 0–11; zero unless
+      category_encoding      : 8   (one-hot over 8 query intent types)
+      oracle_advice          : 12  (one-hot over actions 0-11; zero unless
                                     the previous step was consult_llm)
       last_tool_failed       : 1   (1.0 if last tool call returned success=false)
 
@@ -87,6 +91,11 @@ class CustomerServiceObservation(Observation):
         min_length=obs_tools_invoked_dim,
         max_length=obs_tools_invoked_dim,
     )
+    tool_result_status: List[float] = Field(
+        default_factory=lambda: [0.0] * obs_tool_result_status_dim,
+        min_length=obs_tool_result_status_dim,
+        max_length=obs_tool_result_status_dim,
+    )
     step_number: float = Field(default=0.0, ge=0.0, le=1.0)
     urgency_level: float = Field(default=0.0, ge=0.0, le=1.0)
     customer_tier_encoding: List[float] = Field(
@@ -100,6 +109,11 @@ class CustomerServiceObservation(Observation):
         default_factory=lambda: [0.0] * obs_context_features_dim,
         min_length=obs_context_features_dim,
         max_length=obs_context_features_dim,
+    )
+    category_encoding: List[float] = Field(
+        default_factory=lambda: [0.0] * obs_category_encoding_dim,
+        min_length=obs_category_encoding_dim,
+        max_length=obs_category_encoding_dim,
     )
     oracle_advice: List[float] = Field(
         default_factory=lambda: [0.0] * obs_oracle_advice_dim,
@@ -118,12 +132,14 @@ class CustomerServiceObservation(Observation):
             [
                 np.asarray(self.query_embedding, dtype=np.float32),
                 np.asarray(self.tools_invoked, dtype=np.float32),
+                np.asarray(self.tool_result_status, dtype=np.float32),
                 np.asarray([self.step_number], dtype=np.float32),
                 np.asarray([self.urgency_level], dtype=np.float32),
                 np.asarray(self.customer_tier_encoding, dtype=np.float32),
                 np.asarray([self.tool_result_count], dtype=np.float32),
                 np.asarray([self.resolution_confidence], dtype=np.float32),
                 np.asarray(self.context_features, dtype=np.float32),
+                np.asarray(self.category_encoding, dtype=np.float32),
                 np.asarray(self.oracle_advice, dtype=np.float32),
                 np.asarray(self.last_tool_failed, dtype=np.float32),
             ]

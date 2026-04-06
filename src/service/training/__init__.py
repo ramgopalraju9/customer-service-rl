@@ -17,7 +17,7 @@ from src.service.data.query_repository import QueryRepository
 from src.service.environment.customer_service_env import CustomerServiceEnvironment
 from src.service.environment.episode_manager import EpisodeManager
 from src.service.environment.llm_oracle import (
-    GeminiLLMOracle,
+    OpenAILLMOracle,
     ProbabilisticOracle,
     StubOracle,
 )
@@ -28,7 +28,7 @@ from src.service.training.sac_agent import SACAgent
 from src.service.training.trainer import Trainer
 
 
-def create_trainer(gemini_oracle_prob: float = 0.1) -> Trainer:
+def create_trainer(llm_oracle_prob: float = 0.1) -> Trainer:
     """
     Factory: wire up the complete training pipeline.
 
@@ -36,15 +36,15 @@ def create_trainer(gemini_oracle_prob: float = 0.1) -> Trainer:
         QueryRepository → EpisodeManager → ObservationBuilder ──┐
         RewardCalculator ───────────────────────────────────────┤
         ToolExecutor ───────────────────────────────────────────┤
-        LLMOracle (stub + gemini mix) ──────────────────────────┤
+        LLMOracle (stub + openai mix) ──────────────────────────┤
                                                                 ├→ Environment → Trainer
         ReplayBuffer ───────────────────────────────────────────┤
         SACAgent ───────────────────────────────────────────────┘
 
     Args:
-        gemini_oracle_prob: Fraction of consult_llm calls during training
-            that hit real Gemini. The rest use a cheap deterministic stub.
-            Keeps wall-clock training feasible while still exposing the
+        llm_oracle_prob: Fraction of consult_llm calls during training
+            that hit the real OpenAI API. The rest use a cheap deterministic
+            stub. Keeps wall-clock training feasible while still exposing the
             policy to realistic LLM noise.
 
     Returns:
@@ -59,18 +59,18 @@ def create_trainer(gemini_oracle_prob: float = 0.1) -> Trainer:
     reward_calculator = RewardCalculator()
     tool_executor = create_default_tool_executor()
 
-    # Training-time oracle: stub most of the time, real Gemini occasionally.
-    # Gemini is wrapped lazily so tests that never call consult_llm pay no
-    # API cost. If gemini_oracle_prob==0, we skip the Gemini engine entirely.
+    # Training-time oracle: stub most of the time, real OpenAI occasionally.
+    # The LLM engine is wrapped lazily so tests that never call consult_llm
+    # pay no API cost. If llm_oracle_prob==0, skip the LLM engine entirely.
     stub_oracle = StubOracle()
-    if gemini_oracle_prob > 0:
-        from src.service.orchestration.gemini_engine import GeminiDecisionEngine
-        gemini_engine = GeminiDecisionEngine()
-        gemini_oracle = GeminiLLMOracle(gemini_engine)
+    if llm_oracle_prob > 0:
+        from src.service.orchestration.openai_engine import OpenAIDecisionEngine
+        llm_engine = OpenAIDecisionEngine()
+        openai_oracle = OpenAILLMOracle(llm_engine)
         training_oracle = ProbabilisticOracle(
-            gemini_oracle=gemini_oracle,
+            llm_oracle=openai_oracle,
             stub_oracle=stub_oracle,
-            gemini_prob=gemini_oracle_prob,
+            llm_prob=llm_oracle_prob,
         )
     else:
         training_oracle = stub_oracle

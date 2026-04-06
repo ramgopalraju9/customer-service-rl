@@ -17,7 +17,7 @@ langgraph>=0.2.0
 langchain-core>=0.3.0
 
 # LLM Provider
-google-genai>=1.0.0
+openai>=1.0.0
 
 # Data & ML
 scikit-learn>=1.4.0

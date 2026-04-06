@@ -1,10 +1,10 @@
 """
-GeminiDecisionEngine — LLM-powered action selector for the RL agent.
+OpenAIDecisionEngine — LLM-powered action selector for the RL agent.
 
-Uses Gemini 2.5 Flash to decide the next action given the current episode
-state. The model receives a structured prompt describing the customer query,
-tools already invoked, their results, and returns a JSON response with
-the chosen action_id and reasoning.
+Uses an OpenAI-compatible chat-completions endpoint (default: gpt-4o-mini)
+to decide the next action given the current episode state. The model receives
+a structured prompt describing the customer query, tools already invoked, their
+results, and returns a JSON response with the chosen action_id and reasoning.
 
 This provides the "intelligent" action-selection path, complementing
 the SAC-trained policy. It can be used for:
@@ -16,12 +16,12 @@ the SAC-trained policy. It can be used for:
 import json
 from typing import Dict, List, Optional
 
-from google import genai
-from google.genai import types
+from openai import OpenAI
 
 from src import logger
 from src.core.constants import (
-    gemini_api_key,
+    openai_api_key,
+    openai_base_url,
     llm_model,
     llm_temperature,
     llm_max_output_tokens,
@@ -172,13 +172,14 @@ def _summarise_tool_results(tool_results: List[dict]) -> str:
     return "; ".join(summaries)
 
 
-class GeminiDecisionEngine:
+class OpenAIDecisionEngine:
     """
-    LLM-powered action selector using Gemini 2.5 Flash.
+    LLM-powered action selector using an OpenAI-compatible chat-completions API.
 
     Args:
-        model:             Gemini model name.
-        api_key:           API key for Gemini.
+        model:             Model name (default from constants, e.g. gpt-4o-mini).
+        api_key:           OpenAI API key.
+        base_url:          Optional base URL for OpenAI-compatible servers.
         temperature:       Sampling temperature.
         max_output_tokens: Max tokens in the response.
     """
@@ -186,7 +187,8 @@ class GeminiDecisionEngine:
     def __init__(
         self,
         model: str = llm_model,
-        api_key: str = gemini_api_key,
+        api_key: str = openai_api_key,
+        base_url: Optional[str] = openai_base_url,
         temperature: float = llm_temperature,
         max_output_tokens: int = llm_max_output_tokens,
     ):
@@ -194,13 +196,16 @@ class GeminiDecisionEngine:
         self.temperature = temperature
         self.max_output_tokens = max_output_tokens
 
-        # Initialise Gemini client
-        self.client = genai.Client(api_key=api_key)
+        # Initialise OpenAI client (also works with any OpenAI-compatible endpoint)
+        client_kwargs = {"api_key": api_key}
+        if base_url:
+            client_kwargs["base_url"] = base_url
+        self.client = OpenAI(**client_kwargs)
         self._actions_list = _format_actions_list()
 
         logger.info(
-            f"GeminiDecisionEngine initialised (model={model}, "
-            f"temp={temperature})"
+            f"OpenAIDecisionEngine initialised (model={model}, "
+            f"temp={temperature}, base_url={base_url or 'default'})"
         )
 
     def decide(self, state: CustomerServiceState) -> Dict:
@@ -226,36 +231,33 @@ class GeminiDecisionEngine:
         )
 
         try:
-            response = self.client.models.generate_content(
+            response = self.client.chat.completions.create(
                 model=self.model,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    temperature=self.temperature,
-                    max_output_tokens=self.max_output_tokens,
-                    response_mime_type="application/json",
-                    # Disable Gemini 2.5 Flash "thinking" budget — thinking
-                    # tokens are charged against max_output_tokens and can
-                    # truncate the visible JSON response.
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
-                ),
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=self.temperature,
+                max_tokens=self.max_output_tokens,
+                response_format={"type": "json_object"},
             )
 
-            result = self._parse_response(response.text)
+            text = response.choices[0].message.content or ""
+            result = self._parse_response(text)
             logger.debug(
-                f"gemini decision: action={result['action_id']} "
+                f"openai decision: action={result['action_id']} "
                 f"reason={result['reasoning']}"
             )
             return result
 
         except Exception as exc:
-            logger.error(f"gemini decision failed: {exc}")
+            logger.error(f"openai decision failed: {exc}")
             return self._fallback_decision(state)
 
     def decide_batch(
         self, states: List[CustomerServiceState]
     ) -> List[Dict]:
-        """Decide actions for multiple states (sequential for now)."""
+        """Decide actions for multiple states (sequential)."""
         return [self.decide(state) for state in states]
 
     # ── Final-answer synthesis ───────────────────────────────────────────
@@ -306,20 +308,19 @@ RULES:
 Reply as plain text, no JSON, no markdown."""
 
         try:
-            response = self.client.models.generate_content(
+            response = self.client.chat.completions.create(
                 model=self.model,
-                contents=synthesis_prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.4,
-                    max_output_tokens=1024,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
-                ),
+                messages=[
+                    {"role": "user", "content": synthesis_prompt},
+                ],
+                temperature=0.4,
+                max_tokens=1024,
             )
-            text = (response.text or "").strip()
+            text = (response.choices[0].message.content or "").strip()
             if text:
                 return text
         except Exception as exc:
-            logger.error(f"gemini synthesis failed: {exc}")
+            logger.error(f"openai synthesis failed: {exc}")
 
         # Fallback: template from the last tool result
         if tool_results:
@@ -337,7 +338,7 @@ Reply as plain text, no JSON, no markdown."""
     # ── Internal ─────────────────────────────────────────────────────────
 
     def _parse_response(self, text: str) -> Dict:
-        """Parse Gemini JSON response, validating action_id range."""
+        """Parse OpenAI JSON response, validating action_id range."""
         try:
             import re
 
@@ -353,7 +354,6 @@ Reply as plain text, no JSON, no markdown."""
                 cleaned = cleaned.rsplit("```", 1)[0]
 
             # Try to extract JSON from the text if it contains extra content
-            # Look for {...} pattern - handles nested braces properly
             json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', cleaned)
             if json_match:
                 cleaned = json_match.group(0)
@@ -366,7 +366,7 @@ Reply as plain text, no JSON, no markdown."""
 
             if not (0 <= action_id < env_action_dim):
                 logger.warning(
-                    f"gemini returned invalid action_id={action_id}, "
+                    f"openai returned invalid action_id={action_id}, "
                     f"falling back"
                 )
                 return {"action_id": 7, "reasoning": "invalid action fallback"}
@@ -374,13 +374,13 @@ Reply as plain text, no JSON, no markdown."""
             return {"action_id": action_id, "reasoning": reasoning}
 
         except (json.JSONDecodeError, ValueError, TypeError) as exc:
-            logger.warning(f"gemini response parse failed: {exc}, text={text[:200]}")
+            logger.warning(f"openai response parse failed: {exc}, text={text[:200]}")
             return {"action_id": 7, "reasoning": f"parse error fallback: {exc}"}
 
     @staticmethod
     def _fallback_decision(state: CustomerServiceState) -> Dict:
         """
-        Deterministic fallback when Gemini is unavailable.
+        Deterministic fallback when the OpenAI API is unavailable.
 
         Simple heuristic: if no tools invoked yet, start with knowledge base;
         otherwise resolve.
@@ -391,3 +391,4 @@ Reply as plain text, no JSON, no markdown."""
             return {"action_id": 11, "reasoning": "fallback: escalate complex"}
         else:
             return {"action_id": 7, "reasoning": "fallback: resolve"}
+
