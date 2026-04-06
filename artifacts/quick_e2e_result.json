@@ -1,0 +1,183 @@
+{
+  "query": "Where is my order ORD-48291?",
+  "final_status": "resolved",
+  "total_reward": 34.6,
+  "steps": 4,
+  "q_values_present": 4,
+  "oracle_consultations": 0,
+  "tool_results_collected": 3,
+  "resolution_text_length": 160,
+  "detailed_steps": [
+    {
+      "step": 1,
+      "action_id": 0,
+      "action_name": "invoke_order_service",
+      "action_type": "tool",
+      "reward": -0.1,
+      "q_values": [
+        33.297061920166016,
+        26.992008209228516,
+        29.80034828186035,
+        14.831535339355469,
+        31.711233139038086,
+        18.3133602142334,
+        32.40543746948242,
+        -6.966116905212402,
+        -0.15779297053813934,
+        -0.23778259754180908,
+        -0.17012988030910492,
+        -8.959587097167969,
+        28.89436149597168
+      ],
+      "oracle_consulted": false,
+      "oracle_advice": null,
+      "done": false,
+      "tool_result": {
+        "success": true,
+        "data": {
+          "order_id": "ORD-48291",
+          "status": "delayed",
+          "customer_id": "CUST-9308",
+          "tracking_id": "TRK-756308",
+          "items": [
+            {
+              "name": "Laptop Bag",
+              "qty": 2
+            },
+            {
+              "name": "Noise-Cancelling Headphones",
+              "qty": 3
+            }
+          ],
+          "total": 183.08,
+          "delivery_date": "2026-04-11",
+          "seller": "FastTrack Retail",
+          "success": true
+        },
+        "error": null,
+        "execution_time_ms": 2211.160659790039
+      }
+    },
+    {
+      "step": 2,
+      "action_id": 4,
+      "action_name": "invoke_logistics_service",
+      "action_type": "tool",
+      "reward": -0.1,
+      "q_values": [
+        29.681167602539062,
+        28.10193634033203,
+        29.877641677856445,
+        16.268543243408203,
+        33.63532257080078,
+        20.30021095275879,
+        33.36075210571289,
+        -6.7979207038879395,
+        -0.0033903559669852257,
+        -0.3328685462474823,
+        -0.11417310684919357,
+        -6.490962982177734,
+        29.10904884338379
+      ],
+      "oracle_consulted": false,
+      "oracle_advice": null,
+      "done": false,
+      "tool_result": {
+        "success": true,
+        "data": {
+          "tracking_id": "TRK-756308",
+          "status": "delayed",
+          "carrier": "USPS",
+          "current_location": "Columbus Distribution Center",
+          "estimated_delivery": "2026-04-11",
+          "success": true
+        },
+        "error": null,
+        "execution_time_ms": 185.43100357055664
+      }
+    },
+    {
+      "step": 3,
+      "action_id": 6,
+      "action_name": "invoke_knowledge_base",
+      "action_type": "tool",
+      "reward": -0.1,
+      "q_values": [
+        31.376293182373047,
+        27.21658706665039,
+        31.420114517211914,
+        16.882583618164062,
+        29.63067054748535,
+        20.05428695678711,
+        34.29972839355469,
+        34.99221420288086,
+        0.05959700047969818,
+        -0.335613489151001,
+        -0.5091646909713745,
+        -11.676485061645508,
+        31.54160499572754
+      ],
+      "oracle_consulted": false,
+      "oracle_advice": null,
+      "done": false,
+      "tool_result": {
+        "success": true,
+        "data": {
+          "query": "Where is my order ORD-48291?",
+          "articles": [
+            {
+              "article_id": "KB-SHIP-001",
+              "title": "Tracking your order",
+              "content": "Use the tracking number in your order confirmation email to check your package status. Visit our tracking page or the carrier website and enter your tracking number for real-time updates.",
+              "category": "shipping",
+              "relevance_score": 0.4
+            },
+            {
+              "article_id": "KB-BIL-001",
+              "title": "Understanding your invoice",
+              "content": "Your invoice includes item costs, applicable taxes, and shipping fees. Promotional discounts appear as line items. Download invoices from the Orders section of your account.",
+              "category": "billing",
+              "relevance_score": 0.4
+            },
+            {
+              "article_id": "KB-SHIP-003",
+              "title": "Package returned to sender",
+              "content": "Packages are returned after three failed delivery attempts or when the address is undeliverable. Contact support to verify your address and arrange reshipment at no additional cost.",
+              "category": "shipping",
+              "relevance_score": 0.2
+            }
+          ],
+          "success": true
+        },
+        "error": null,
+        "execution_time_ms": 138.6890411376953
+      }
+    },
+    {
+      "step": 4,
+      "action_id": 7,
+      "action_name": "resolve_query",
+      "action_type": "terminal",
+      "reward": 34.9,
+      "q_values": [
+        31.624927520751953,
+        28.23296546936035,
+        31.924388885498047,
+        17.80180549621582,
+        30.10629653930664,
+        19.62680435180664,
+        32.13507843017578,
+        34.85104751586914,
+        -0.025275874882936478,
+        -0.31719207763671875,
+        -0.4056900143623352,
+        -9.670309066772461,
+        31.885347366333008
+      ],
+      "oracle_consulted": false,
+      "oracle_advice": null,
+      "done": true,
+      "tool_result": null
+    }
+  ]
+}
