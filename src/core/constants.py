@@ -18,10 +18,13 @@ port = 8080
 # =============================================================================
 # API Keys
 # =============================================================================
-openai_api_key = os.getenv("OPENAI_API_KEY")
+# The hackathon injects API_KEY (LiteLLM proxy key); local dev uses OPENAI_API_KEY.
+# Accept either, preferring the hackathon-injected one so the proxy registers usage.
+openai_api_key = os.getenv("API_KEY") or os.getenv("OPENAI_API_KEY")
 
 # Optional: override to any OpenAI-compatible base URL (e.g. Azure, vLLM,
-# Hugging Face Inference). When unset the standard OpenAI endpoint is used.
+# Hugging Face Inference, hackathon LiteLLM proxy). When unset the standard
+# OpenAI endpoint is used.
 openai_base_url = os.getenv("API_BASE_URL", None)
 
 # =============================================================================

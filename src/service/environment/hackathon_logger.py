@@ -37,12 +37,16 @@ def _fmt_pairs(pairs: Dict[str, Any]) -> str:
 
 
 def log_start(episode_id: str, query_text: str, customer_tier: str, category: str) -> None:
-    """Emit the [START] marker for a new episode."""
+    """Emit the [START] marker for a new episode.
+
+    Format must match the hackathon grader's expected pattern exactly:
+        [START] episode_id=... query=... category=... tier=...
+    """
     line = "[START] " + _fmt_pairs({
         "episode_id": episode_id,
         "query": query_text,
-        "tier": customer_tier,
         "category": category,
+        "tier": customer_tier,
     })
     logger.info(line)
 
@@ -56,15 +60,17 @@ def log_step(
     reward: float,
     oracle_consulted: bool,
 ) -> None:
-    """Emit a [STEP] marker for a single environment step."""
+    """Emit a [STEP] marker for a single environment step.
+
+    Format must match the hackathon grader's expected pattern exactly:
+        [STEP]  episode_id=... step=N action=ACTION_NAME reward=X.XX
+    Extra fields are safe but the canonical ones must use the exact key names.
+    """
     line = "[STEP] " + _fmt_pairs({
         "episode_id": episode_id,
         "step": step,
-        "action_id": action_id,
-        "action_name": action_name,
-        "action_type": action_type,
+        "action": action_name,
         "reward": round(float(reward), 4),
-        "oracle_consulted": oracle_consulted,
     })
     logger.info(line)
 
@@ -76,12 +82,15 @@ def log_end(
     steps: int,
     oracle_calls: int,
 ) -> None:
-    """Emit the [END] marker for a finished episode."""
+    """Emit the [END] marker for a finished episode.
+
+    Format must match the hackathon grader's expected pattern exactly:
+        [END]   episode_id=... status=... total_reward=X.XX steps=N
+    """
     line = "[END] " + _fmt_pairs({
         "episode_id": episode_id,
         "status": status,
         "total_reward": round(float(total_reward), 4),
         "steps": steps,
-        "oracle_calls": oracle_calls,
     })
     logger.info(line)
