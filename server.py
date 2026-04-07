@@ -63,5 +63,10 @@ async def custom_request_handler(request: Request, call_next):
 
 
 # start the server
+def main():
+    """Entry point for `rl-cas-server` console script."""
+    uvicorn.run("server:application", port=port, host='0.0.0.0')
+
+
 if __name__ == '__main__':
-    uvicorn.run("server:application", port=port, host='0.0.0.0' )
+    main()
