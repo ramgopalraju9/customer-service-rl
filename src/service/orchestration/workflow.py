@@ -1,15 +1,13 @@
 """
-LangGraph Workflow — policy-primary customer service resolution pipeline.
+LangGraph Workflow — LLM-primary customer service resolution pipeline.
 
 Four-node state graph:
-  1. Triage       — classify the query and assess urgency (Gemini).
-  2. SAC Rollout  — trained SAC policy picks every action; env executes.
-  3. Synthesis    — Gemini composes the customer-facing answer from tool results.
+  1. Triage       — classify the query and assess urgency (OpenAI LLM).
+  2. LLM Rollout  — LLM engine decides every action; env executes.
+  3. Synthesis    — OpenAI LLM composes the customer-facing answer from tool results.
   4. Escalation   — decide whether to escalate to a human agent.
 
-The SAC agent is the primary decider. Gemini has two narrow roles:
-  - In-env oracle: called only when the policy selects action 12 (consult_llm).
-  - Response synthesis: composes prose from structured tool results.
+The LLM is the PRIMARY action selector. No SAC agent or numeric embeddings.
 """
 
 from typing import Any, Dict, List, Optional, TypedDict
@@ -20,17 +18,18 @@ from langgraph.graph import StateGraph, END
 from src import logger
 from src.core.constants import (
     env_max_steps,
-    orch_max_tool_invocations,
+    action_registry as _ACTION_REGISTRY,
 )
 from src.schemas.environment import CustomerServiceAction
 from src.schemas.query import QueryData
 
 
-# Minimum required tools per intent — mirrors query_generator._INTENT_SPEC,
-# but lives here because the demo path builds QueryData from the user query
-# rather than sampling from the training corpus.
+# Maximum tool invocations per episode in the workflow (caps orphaned loops)
+_MAX_TOOL_INVOCATIONS = 10
+
+# Required tools per category — used when the workflow builds a QueryData.
 _CATEGORY_REQUIRED_TOOLS: Dict[str, List[str]] = {
-    "order_status": ["invoke_order_service"],
+    "order_status": ["invoke_order_service", "invoke_logistics_service"],
     "refund":       ["invoke_order_service", "invoke_refund_service"],
     "account":      ["invoke_customer_service"],
     "auth":         ["invoke_customer_service", "invoke_auth_service"],
@@ -66,96 +65,76 @@ class WorkflowState(TypedDict):
     final_status: str
     escalation_reason: str
 
-    # Internal references (not serialised to API)
+    # Internal references
     episode_id: str
 
 
 # ── Node implementations ────────────────────────────────────────────────────
 
 
-def _build_triage_node(gemini_engine):
+def _build_triage_node(llm_engine):
     """
-    Triage node: classify the query category and urgency.
+    Triage node: classify the query category and assess urgency.
+    Uses llm_engine.classify_category() (temperature=0 for determinism).
+    """
+    _MULTI_STEP_CATEGORIES = {"refund", "auth", "complex"}
 
-    Uses Gemini to analyse the query and determine:
-      - What category it falls into
-      - How urgent it is
-      - Whether it can be auto-resolved or needs routing
-    """
     def triage(state: WorkflowState) -> WorkflowState:
-        logger.info(f"workflow: triage for query '{state['query_text'][:80]}...'")
+        query_text = state["query_text"]
+        customer_tier = state.get("customer_tier", "bronze")
+        logger.info(f"workflow: triage for query '{query_text[:80]}'")
 
-        # Use Gemini for classification via a lightweight prompt
-        from src.schemas.environment import CustomerServiceState
+        category = llm_engine.classify_category(query_text, customer_tier)
 
-        # Build a minimal state for the engine. query_category must be one
-        # of constants.query_intent_types; "policy" is the neutral default
-        # since it maps to the knowledge_base tool and has no hard prereqs.
-        mock_state = CustomerServiceState(
-            query_text=state["query_text"],
-            query_category="policy",
-            customer_tier=state.get("customer_tier", "bronze"),
-            urgency_score=0.5,
-            step_count=0,
-            resolution_status="in_progress",
-        )
+        if customer_tier == "gold":
+            urgency = 0.8
+        elif category in ("refund", "auth", "complex"):
+            urgency = 0.7
+        else:
+            urgency = 0.5
 
-        decision = gemini_engine.decide(mock_state)
+        should_auto_resolve = category not in _MULTI_STEP_CATEGORIES
 
-        # Infer category from the first action the LLM would take. Only
-        # actions 0-6 carry intent information; terminal actions (7-11) are
-        # routing decisions and should fall back to "complex".
-        action_id = decision["action_id"]
-        category_map = {
-            0: "order_status",
-            1: "refund",
-            2: "account",
-            3: "auth",
-            4: "shipping",
-            5: "inventory",
-            6: "policy",
-        }
-        inferred_category = category_map.get(action_id, "complex")
-
-        state["category"] = inferred_category
-        state["urgency"] = 0.7 if state.get("customer_tier") == "gold" else 0.5
-        state["should_auto_resolve"] = action_id < 7  # Tool action → auto resolve
+        state["category"] = category
+        state["urgency"] = urgency
+        state["should_auto_resolve"] = should_auto_resolve
 
         logger.info(
-            f"workflow: triage result category={inferred_category}, "
-            f"urgency={state['urgency']}, auto_resolve={state['should_auto_resolve']}"
+            f"workflow: triage → category={category}, urgency={urgency}, "
+            f"auto_resolve={should_auto_resolve}, tier={customer_tier}"
         )
         return state
 
     return triage
 
 
-def _build_sac_rollout_node(sac_agent, env):
+def _build_llm_rollout_node(llm_engine, env):
     """
-    SAC rollout node: trained policy picks every action, env executes.
+    LLM rollout node: LLM decides every action; env executes.
 
-    The SAC agent is the primary decider. When it picks action 12
-    (consult_llm), the environment internally calls the LLM oracle and
-    surfaces the advice in the next observation — the policy then decides
-    whether to follow that advice.
+    The LLM reads the structured text observation (CustomerServiceState) and
+    calls decide() to pick the next action_id. No SAC agent or numeric
+    observation vectors involved.
 
-    Produces a step trace with Q-values for every action considered,
-    oracle consultation markers, and collected tool results for synthesis.
+    Action 12 (consult_llm) is excluded — the LLM IS the agent, so asking
+    it to consult itself would be circular.
     """
-    def sac_rollout(state: WorkflowState) -> WorkflowState:
-        logger.info(f"workflow: sac_rollout started (ep={state.get('episode_id', '?')})")
+    def llm_rollout(state: WorkflowState) -> WorkflowState:
+        logger.info(f"workflow: llm_rollout started (ep={state.get('episode_id', '?')})")
 
         steps_trace: List[Dict[str, Any]] = []
         collected_tool_results: List[Dict[str, Any]] = []
         total_reward = 0.0
 
         category = state.get("category") or "policy"
+        required = list(_CATEGORY_REQUIRED_TOOLS.get(category, []))
+
         user_query = QueryData(
             query_text=state["query_text"],
             category=category,
             customer_tier=state.get("customer_tier") or "bronze",
             urgency_score=float(state.get("urgency") or 0.5),
-            required_tools=list(_CATEGORY_REQUIRED_TOOLS.get(category, [])),
+            required_tools=required,
             expected_resolution="",
         )
 
@@ -163,18 +142,27 @@ def _build_sac_rollout_node(sac_agent, env):
             episode_id=state.get("episode_id") or str(uuid4()),
             query=user_query,
         )
-        obs_vec = obs.to_numpy()
         tool_count = 0
 
-        while not obs.done and tool_count < orch_max_tool_invocations:
-            # SAC selects action with Q-value introspection
-            action_id, q_values = sac_agent.select_action_with_q(
-                obs_vec, deterministic=True,
-            )
+        logger.debug(
+            f"workflow: llm_rollout env reset — category={category}, "
+            f"required_tools={required}, tier={user_query.customer_tier}"
+        )
+
+        while not obs.done and tool_count < _MAX_TOOL_INVOCATIONS:
+            # LLM picks the next action from the current structured state
+            action_id = 7  # fallback: resolve_query
+            try:
+                decision = llm_engine.decide(env.state)
+                action_id = int(decision.get("action_id", 7))
+                # Prohibit consult_llm (action 12) — the LLM is already the agent
+                if action_id == 12:
+                    action_id = 7
+            except Exception as exc:
+                logger.warning(f"workflow: llm decide failed: {exc}; using resolve_query")
 
             action = CustomerServiceAction(action_id=action_id)
             obs = env.step(action)
-            obs_vec = obs.to_numpy()
 
             reward = obs.reward if obs.reward is not None else 0.0
             total_reward += reward
@@ -201,9 +189,6 @@ def _build_sac_rollout_node(sac_agent, env):
                 "action_name": obs.metadata.get("action_name", "unknown"),
                 "action_type": obs.metadata.get("action_type", "unknown"),
                 "reward": reward,
-                "q_values": q_values.tolist(),
-                "oracle_consulted": obs.metadata.get("oracle_consulted", False),
-                "oracle_advice": obs.metadata.get("oracle_advice"),
                 "done": obs.done,
                 "tool_result": tool_data,
             }
@@ -211,8 +196,7 @@ def _build_sac_rollout_node(sac_agent, env):
 
             logger.debug(
                 f"workflow: step {len(steps_trace)} action={action_id} "
-                f"reward={reward:.2f} oracle={step_record['oracle_consulted']} "
-                f"done={obs.done}"
+                f"reward={reward:.2f} done={obs.done}"
             )
 
         final_state = env.state
@@ -222,24 +206,64 @@ def _build_sac_rollout_node(sac_agent, env):
         state["resolution_status"] = final_state.resolution_status
 
         logger.info(
-            f"workflow: sac_rollout complete status={final_state.resolution_status} "
-            f"steps={len(steps_trace)} reward={total_reward:.2f} "
-            f"oracle_consults={final_state.oracle_consult_count}"
+            f"workflow: llm_rollout complete status={final_state.resolution_status} "
+            f"steps={len(steps_trace)} reward={total_reward:.2f}"
         )
         return state
 
-    return sac_rollout
+    return llm_rollout
 
 
-def _build_synthesis_node(gemini_engine):
+def _build_synthesis_node(llm_engine):
     """
-    Synthesis node: Gemini composes the customer-facing answer from tool results.
+    Synthesis node: LLM composes the customer-facing answer from tool results.
 
-    This is the ONLY place Gemini drives output at inference — the action
-    selection is entirely SAC's responsibility.
+    When the agent requested customer information (action 8), the tool_results
+    list is empty. Instead of calling the LLM, we emit a deterministic
+    clarifying question based on the category.
     """
+    _CLARIFICATION_MESSAGES: Dict[str, str] = {
+        "order_status": (
+            "To look up your order status, could you please provide your "
+            "order ID? It usually looks like ORD-XXXXX."
+        ),
+        "refund": (
+            "To process your refund request, could you please share the "
+            "order ID for the item you'd like to return? It usually looks "
+            "like ORD-XXXXX."
+        ),
+        "shipping": (
+            "To track your shipment, could you please provide your tracking "
+            "ID? It usually looks like TRK-XXXXXX."
+        ),
+        "inventory": (
+            "To check availability, could you please share the product ID? "
+            "It usually looks like PROD-XXXX."
+        ),
+    }
+
     def synthesis(state: WorkflowState) -> WorkflowState:
-        state["resolution_text"] = gemini_engine.synthesize_answer(
+        steps = state.get("steps", [])
+        last_action = steps[-1]["action_name"] if steps else ""
+
+        if last_action == "request_customer_information":
+            category = state.get("category", "")
+            msg = _CLARIFICATION_MESSAGES.get(category)
+            if msg:
+                state["resolution_text"] = msg
+                logger.info(
+                    f"workflow: synthesis — clarification request "
+                    f"(category={category}, no LLM call)"
+                )
+                return state
+            state["resolution_text"] = (
+                "To help you further, could you please provide a bit more "
+                "information about your request?"
+            )
+            logger.info("workflow: synthesis — generic clarification request")
+            return state
+
+        state["resolution_text"] = llm_engine.synthesize_answer(
             query_text=state["query_text"],
             customer_tier=state.get("customer_tier", "bronze"),
             tool_results=state.get("tool_results", []),
@@ -252,15 +276,7 @@ def _build_synthesis_node(gemini_engine):
 
 
 def _build_escalation_node():
-    """
-    Escalation check node: decide if the resolution was adequate.
-
-    Reviews the resolution outcome and determines the final status:
-      - If resolved successfully → confirmed
-      - If escalated → pass through
-      - If routed → pass through
-      - If failed/truncated → escalate
-    """
+    """Escalation check: determine final episode status."""
     def escalation_check(state: WorkflowState) -> WorkflowState:
         status = state.get("resolution_status", "in_progress")
 
@@ -274,7 +290,6 @@ def _build_escalation_node():
             state["final_status"] = "routed"
             state["escalation_reason"] = "Routed to specialist department"
         else:
-            # Fallback — if still in_progress after resolution loop, escalate
             state["final_status"] = "escalated"
             state["escalation_reason"] = "Auto-escalation: resolution loop did not terminate"
 
@@ -289,35 +304,37 @@ def _build_escalation_node():
 # ── Workflow builder ─────────────────────────────────────────────────────────
 
 
-def create_workflow(sac_agent, env, gemini_engine) -> Any:
+def create_workflow(env, llm_engine, **_kwargs) -> Any:
     """
-    Build and compile the policy-primary LangGraph workflow.
+    Build and compile the LLM-primary LangGraph workflow.
 
     Args:
-        sac_agent:     Trained SACAgent (primary action selector).
-        env:           CustomerServiceEnvironment (with LLM oracle injected).
-        gemini_engine: GeminiDecisionEngine (triage + synthesis only).
+        env:        CustomerServiceEnvironment.
+        llm_engine: OpenAIDecisionEngine (triage + decide + synthesis).
+
+    Extra keyword args (e.g. sac_agent) are silently ignored for backward
+    compatibility with code that passes them.
 
     Returns:
         Compiled LangGraph workflow, callable via .invoke(state_dict).
     """
     graph = StateGraph(WorkflowState)
 
-    graph.add_node("triage", _build_triage_node(gemini_engine))
-    graph.add_node("sac_rollout", _build_sac_rollout_node(sac_agent, env))
-    graph.add_node("synthesis", _build_synthesis_node(gemini_engine))
+    graph.add_node("triage", _build_triage_node(llm_engine))
+    graph.add_node("llm_rollout", _build_llm_rollout_node(llm_engine, env))
+    graph.add_node("synthesis", _build_synthesis_node(llm_engine))
     graph.add_node("escalation_check", _build_escalation_node())
 
-    # triage → sac_rollout → synthesis → escalation_check → END
+    # triage → llm_rollout → synthesis → escalation_check → END
     graph.set_entry_point("triage")
-    graph.add_edge("triage", "sac_rollout")
-    graph.add_edge("sac_rollout", "synthesis")
+    graph.add_edge("triage", "llm_rollout")
+    graph.add_edge("llm_rollout", "synthesis")
     graph.add_edge("synthesis", "escalation_check")
     graph.add_edge("escalation_check", END)
 
     workflow = graph.compile()
     logger.info(
         "LangGraph workflow compiled "
-        "(triage → sac_rollout → synthesis → escalation)"
+        "(triage → llm_rollout → synthesis → escalation) [LLM-primary]"
     )
     return workflow

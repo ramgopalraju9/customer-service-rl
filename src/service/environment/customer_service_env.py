@@ -4,6 +4,10 @@ CustomerServiceEnvironment — the RL environment for customer service.
 Concrete subclass of openenv.core.Environment (0.2.3). Implements the
 Gym-style reset() / step() / state contract using dependency-injected
 helpers for query sampling, tool execution, reward, and observation.
+
+The environment is agent-agnostic: an LLM, rule-based policy, or any other
+agent can drive it by posting action_id values (0–12). No embeddings or
+numeric observation vectors are needed.
 """
 
 from typing import Any, Optional
@@ -24,7 +28,6 @@ from src.schemas.environment import (
 )
 from src.schemas.query import QueryData
 from src.service.environment.episode_manager import EpisodeManager
-from src.service.environment.hackathon_logger import log_end, log_start, log_step
 from src.service.environment.llm_oracle import LLMOracle
 from src.service.environment.observation_builder import ObservationBuilder
 from src.service.environment.reward_calculator import RewardCalculator
@@ -41,13 +44,12 @@ class CustomerServiceEnvironment(
     """
     OpenEnv-compliant RL environment.
 
-    Action space  : 12 discrete actions (see constants.action_registry)
-    Observation   : env_observation_dim continuous vector (see constants)
+    Action space  : 13 discrete actions (see constants.action_registry)
+    Observation   : structured text fields (query, tools, results, status)
     Termination   : terminal action (7–11), truncation at env_max_steps
 
     Tool executor is duck-typed: any object exposing
         execute(tool_name: str, context: dict, timeout: float | None) -> dict
-    The real ToolExecutor is implemented in step 5 (business_tools module).
     """
 
     def __init__(
@@ -65,11 +67,7 @@ class CustomerServiceEnvironment(
         self.reward_calculator = reward_calculator
         self.observation_builder = observation_builder
         self.max_steps = max_steps
-        # Optional — required only if the policy ever selects action 12
-        # (consult_llm). Training runs that disable the meta-action can pass
-        # None for determinism and speed.
         self.llm_oracle = llm_oracle
-
         self._state_manager: Optional[StateManager] = None
 
     # ── Required OpenEnv API ─────────────────────────────────────────────
@@ -81,22 +79,8 @@ class CustomerServiceEnvironment(
         query: Optional[QueryData] = None,
         **kwargs: Any,
     ) -> CustomerServiceObservation:
-        """
-        Start a new episode and return the initial observation.
-
-        Args:
-            seed:       Optional RNG seed for reproducible query sampling.
-            episode_id: Optional caller-supplied episode identifier.
-            query:      Optional caller-supplied QueryData. When provided,
-                        the environment uses this query verbatim and skips
-                        random sampling from the training corpus — this is
-                        the path used by the LangGraph demo workflow to
-                        answer real user-submitted queries.
-        """
-        if query is not None:
-            query_data = query
-        else:
-            query_data = self.episode_manager.sample_query(seed=seed)
+        """Start a new episode and return the initial observation."""
+        query_data = query if query is not None else self.episode_manager.sample_query(seed=seed)
 
         self._state_manager = StateManager(
             query_data=query_data,
@@ -118,12 +102,6 @@ class CustomerServiceEnvironment(
             f"episode {self._state_manager.episode_id} start "
             f"(category={query_data.category}, tier={query_data.customer_tier})"
         )
-        log_start(
-            episode_id=self._state_manager.episode_id,
-            query_text=query_data.query_text,
-            customer_tier=query_data.customer_tier,
-            category=query_data.category,
-        )
         return observation
 
     def step(
@@ -142,8 +120,10 @@ class CustomerServiceEnvironment(
             )
 
         action_type, action_name = action_registry[action.action_id]
-        oracle_consulted = False
         oracle_advice_payload: Optional[dict] = None
+
+        # Clear last error at start of each step
+        self._state_manager.last_action_error = None
 
         if action_type == "tool":
             tool_result = self.tool_executor.execute(
@@ -154,10 +134,6 @@ class CustomerServiceEnvironment(
             self._state_manager.record_tool_invocation(action_name, tool_result)
             terminated = False
         elif action_type == "meta":
-            # consult_llm — delegate the next decision to the LLM oracle.
-            # The advice is stored on state and surfaced as a one-hot feature
-            # in the NEXT observation; the policy still decides whether to
-            # follow it. Consulting costs reward (reward_calculator).
             if self.llm_oracle is None:
                 raise UncheckedException(
                     class_name="CustomerServiceEnvironment",
@@ -169,9 +145,6 @@ class CustomerServiceEnvironment(
                     ),
                 )
             oracle_advice_payload = self.llm_oracle.suggest(self._state_manager.to_state())
-            oracle_consulted = True
-            # Record after (not before) so the current step's observation
-            # does NOT surface the advice — only the next one.
             terminated = False
         else:  # terminal
             self._state_manager.record_terminal_action(action_name)
@@ -189,12 +162,8 @@ class CustomerServiceEnvironment(
             truncated=truncated,
         )
 
-        # Build the observation for THIS step. At this point the oracle
-        # advice (if any) has NOT yet been recorded, so oracle_advice will be
-        # all-zeros for the consult_llm step itself — as intended.
         observation = self.observation_builder.build(self._state_manager)
 
-        # Now stash the oracle advice so the NEXT build() call picks it up.
         if oracle_advice_payload is not None:
             self._state_manager.record_oracle_consult(
                 suggested_action_id=int(oracle_advice_payload["action_id"]),
@@ -210,19 +179,8 @@ class CustomerServiceEnvironment(
             "step": self._state_manager.step_count,
             "terminated": terminated,
             "truncated": truncated,
-            "oracle_consulted": oracle_consulted,
             "oracle_advice": oracle_advice_payload,
         }
-
-        log_step(
-            episode_id=self._state_manager.episode_id,
-            step=self._state_manager.step_count,
-            action_id=action.action_id,
-            action_name=action_name,
-            action_type=action_type,
-            reward=reward,
-            oracle_consulted=oracle_consulted,
-        )
 
         if observation.done:
             logger.info(
@@ -231,13 +189,7 @@ class CustomerServiceEnvironment(
                 f"steps={self._state_manager.step_count}, "
                 f"cum_reward={self._state_manager.cumulative_reward:.3f})"
             )
-            log_end(
-                episode_id=self._state_manager.episode_id,
-                status=self._state_manager.resolution_status if terminated else "truncated",
-                total_reward=self._state_manager.cumulative_reward,
-                steps=self._state_manager.step_count,
-                oracle_calls=self._state_manager.oracle_consult_count,
-            )
+
         return observation
 
     @property

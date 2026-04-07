@@ -1,8 +1,8 @@
 """
 Demo API — endpoints for interactive query resolution via policy-primary pipeline.
 
-The trained SAC agent picks every action; Gemini handles triage, in-env
-oracle (action 12), and response synthesis.
+The trained SAC agent picks every action; the OpenAI-compatible LLM handles
+triage, in-env oracle (action 12), and response synthesis.
 
 Routes (all under /rl-cas/demo):
   POST /query   — submit a customer query, get step-by-step resolution trace
@@ -10,7 +10,7 @@ Routes (all under /rl-cas/demo):
 """
 
 import os
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
@@ -70,15 +70,15 @@ class DemoQueryResponse(BaseModel):
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 
-@demo_router.post("/query", summary="Resolve a customer query via SAC policy + Gemini synthesis")
+@demo_router.post("/query", summary="Resolve a customer query via SAC policy + OpenAI synthesis")
 async def resolve_query(request: DemoQueryRequest):
     """
     Submit a customer query and get a step-by-step resolution trace.
 
     The query flows through the policy-primary LangGraph workflow:
-      1. Triage       — Gemini classifies the query
+      1. Triage       — OpenAI LLM classifies the query
       2. SAC Rollout  — trained SAC policy picks every action
-      3. Synthesis    — Gemini composes the customer-facing answer
+      3. Synthesis    — OpenAI LLM composes the customer-facing answer
       4. Escalation   — determine final status
     """
     try:

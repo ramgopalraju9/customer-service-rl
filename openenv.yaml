@@ -1,0 +1,13 @@
+spec_version: 1
+name: rl-cas
+type: space
+runtime: fastapi
+app: src.service.environment.openenv_server:app
+port: 7860
+description: >
+  LLM-driven Customer Service Agent environment. An OpenAI-compatible LLM
+  selects actions across 8 intent categories (order_status, refund, account,
+  auth, shipping, inventory, policy, complex) using 7 business tools, 5
+  terminal actions, and a 13-signal reward function. Text-based structured
+  observations — no embeddings required. Agent-agnostic: any LLM, rule-based
+  policy, or RL agent can drive the environment via action_id (0–12).

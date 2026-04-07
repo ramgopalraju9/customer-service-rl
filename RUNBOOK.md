@@ -1,264 +1,191 @@
-# RL-CAS Runbook
+# rl-cas — End-to-End Runbook
 
-## What is RL-CAS?
-
-RL-CAS (Reinforcement Learning Customer Automated Service) is a customer service system where a **trained SAC (Soft Actor-Critic) RL agent** is the primary decision-maker, not an LLM. The agent learned to handle customer queries by selecting the right sequence of backend tools (order lookup, refund, auth reset, etc.) through thousands of training episodes.
-
-**Gemini (LLM) has two narrow roles:**
-- **In-env oracle** -- called only when the SAC agent selects action 12 (`consult_llm`) for ambiguous queries
-- **Response synthesis** -- composes the customer-facing prose answer from the structured tool results
-
-**Key insight:** The RL agent learned *when* to consult the LLM and *when to handle things itself*, optimizing for cost-aware delegation.
+Complete guide to go from a clean checkout to a running service with a trained SAC policy.
 
 ---
 
-## Architecture Overview
+## Prerequisites
 
-```
-User Query
-    |
-    v
-[Triage] -- Gemini classifies query category
-    |
-    v
-[SAC Rollout] -- Trained RL policy picks actions (tool calls)
-    |            Action 12 = consult LLM oracle (costs reward)
-    |            Actions 0-6 = invoke backend tools
-    |            Action 7 = resolve query
-    |            Actions 8-11 = request info / escalate / route
-    v
-[Synthesis] -- Gemini composes customer-facing answer from tool results
-    |
-    v
-[Escalation Check] -- Confirm resolution or escalate
-    |
-    v
-Response
+| Requirement | Notes |
+|---|---|
+| Python 3.11+ | Tested on CPython 3.12 |
+| OpenAI API key | Required for embeddings + LLM calls |
+| ~4 GB RAM | For training (CPU). GPU recommended for faster training |
+| Mock backend running | See Step 3 |
+
+---
+
+## Step 1 — Install dependencies
+
+```powershell
+# Create / activate virtual environment (optional but recommended)
+python -m venv rl-cas
+.\rl-cas\Scripts\Activate.ps1      # Windows PowerShell
+# source rl-cas/bin/activate       # macOS / Linux
+
+pip install -r requirement.txt
 ```
 
 ---
 
-## Services
+## Step 2 — Configure environment variables
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| **Mock Backend** | 8000 | Simulated enterprise APIs (orders, customers, refunds, auth, shipping, inventory, KB) |
-| **RL-CAS API** | 8080 | FastAPI server with demo endpoint (`POST /rl-cas/demo/query`) |
-| **OpenEnv Server** | 8090 | (Optional) HTTP transport for the RL environment |
+```powershell
+# Copy the template and fill in your key
+Copy-Item .env.example .env
+```
+
+Edit `.env`:
+
+```dotenv
+OPENAI_API_KEY=sk-...          # required
+# MODEL_NAME=gpt-4o-mini       # optional, default is gpt-4o-mini
+# API_BASE_URL=                 # optional, for OpenAI-compatible endpoints
+```
+
+> **Delete stale embedding cache** if upgrading from a previous Gemini-based run:
+> ```powershell
+> Remove-Item data\embeddings_cache.json -ErrorAction SilentlyContinue
+> ```
 
 ---
 
-## Quick Start
+## Step 3 — Start the mock business backend
 
-### 1. Start the Mock Backend (required first)
+The main service calls this for all business tool operations (orders, refunds, auth, etc.).
+Open a **separate terminal** and keep it running throughout:
 
-```bash
-cd C:\Users\prave\workspace\buildathon\2026\rl-cas
-.\rl-cas\Scripts\python.exe -m mock.server
+```powershell
+uvicorn mock.server:application --host 0.0.0.0 --port 8000
 ```
 
-Verify: `curl http://localhost:8000/rl-cas/health`
+Verify: `GET http://localhost:8000/rl-cas/health` should return 200.
 
-The mock backend provides 7 deterministic enterprise service endpoints. All other services depend on it.
+---
 
-### 2. Start the RL-CAS API Server
+## Step 4 — Generate query datasets
 
-In a new terminal:
+One-time step. Produces `data/queries/training_queries.json` (1 000 queries) and
+`data/queries/evaluation_queries.json` (100 queries). Safe to re-run (deterministic).
 
-```bash
-cd C:\Users\prave\workspace\buildathon\2026\rl-cas
-set SAC_CHECKPOINT_PATH=checkpoints/sac_final.pt
-.\rl-cas\Scripts\python.exe server.py
+```powershell
+python scripts/setup_environment.py
+# Optional overrides:
+# python scripts/setup_environment.py --train 1000 --eval 100 --seed 42
 ```
 
-Or using uvicorn directly:
+---
 
-```bash
-set SAC_CHECKPOINT_PATH=checkpoints/sac_final.pt
-.\rl-cas\Scripts\python.exe -m uvicorn server:application --host 0.0.0.0 --port 8080
+## Step 5 — Regenerate the DAgger warm-start buffer
+
+The existing `data/dagger_buffer.pkl` was generated with Gemini embeddings and is
+**incompatible** with the new `text-embedding-3-small` observation space. Delete it
+and regenerate:
+
+```powershell
+Remove-Item data\dagger_buffer.pkl -ErrorAction SilentlyContinue
+
+python scripts/harvest_llm_trajectories.py `
+    --episodes 500 `
+    --out data/dagger_buffer.pkl `
+    --forced-consult-rate 0.10
 ```
 
-Verify: `curl http://localhost:8080/rl-cas/swagger` (opens Swagger docs)
+**Cost estimate**: ~500 episodes × ~4 LLM calls ≈ ~2 000 `gpt-4o-mini` calls (~$0.10).
 
-The API lazy-loads the SAC checkpoint on the first request (takes ~10 seconds the first time, instant after that). No explicit warmup needed.
+For a quick smoke-test use `--episodes 50` first to confirm the pipeline works.
 
-### 3. Test via API
+---
 
+## Step 6 — Train the SAC agent
+
+### Option A — CLI (recommended for first run)
+
+```powershell
+python scripts/train.py `
+    --warm-start data/dagger_buffer.pkl `
+    --episodes 5000 `
+    --eval-freq 100 `
+    --checkpoint-freq 500
+```
+
+Checkpoints are saved to `checkpoints/sac_ep500.pt`, `sac_ep1000.pt` … `sac_final.pt`.
+Training metrics are written to `metrics/training_metrics.json`.
+
+**Typical runtime**: ~30–60 min on CPU (5 000 episodes).
+
+### Option B — via the API (while server is running)
+
+```powershell
+# Start the server first (Step 7), then:
+Invoke-RestMethod -Method POST `
+    -Uri http://localhost:8080/rl-cas/training/start `
+    -ContentType "application/json" `
+    -Body '{"total_episodes": 5000}'
+
+# Poll status
+Invoke-RestMethod http://localhost:8080/rl-cas/training/status
+```
+
+---
+
+## Step 7 — Start the main server
+
+```powershell
+uvicorn server:application --host 0.0.0.0 --port 8080
+```
+
+Swagger UI: `http://localhost:8080/rl-cas/swagger`
+
+---
+
+## Step 8 — Run a demo query
+
+```powershell
+Invoke-RestMethod -Method POST `
+    -Uri http://localhost:8080/rl-cas/demo/query `
+    -ContentType "application/json" `
+    -Body '{"query_text": "Where is my order ORD-12345?", "customer_tier": "gold"}'
+```
+
+Or with `curl`:
 ```bash
 curl -X POST http://localhost:8080/rl-cas/demo/query \
   -H "Content-Type: application/json" \
-  -d '{"query_text": "Where is my order ORD-48291?", "customer_tier": "silver"}'
-```
-
-### 4. Test via CLI Demo
-
-```bash
-.\rl-cas\Scripts\python.exe scripts/demo.py \
-  --query "Where is my order ORD-48291?" \
-  --tier silver \
-  --checkpoint checkpoints/sac_final.pt
+  -d '{"query_text": "Where is my order ORD-12345?", "customer_tier": "gold"}'
 ```
 
 ---
 
-## Startup Order
+## Step 9 — Run the hackathon grader baseline
 
-**Always start in this order:**
+```powershell
+python inference.py
+```
 
-1. Mock Backend (port 8000) -- must be up before anything else
-2. RL-CAS API (port 8080) -- or use CLI demo directly
-
-**No warmup step needed.** The first API request takes ~10s to load the model; subsequent requests are fast.
+Outputs a `[SUMMARY_JSON]` line with per-task scores and an aggregate.
 
 ---
 
-## Example Queries
+## Quick reference — all terminals
 
-### Simple order lookup (with order ID)
-```json
-{"query_text": "Where is my order ORD-48291?", "customer_tier": "silver"}
-```
-SAC calls: order_service -> logistics -> refund -> resolve (4 steps, reward ~34)
-
-### Order query without ID
-```json
-{"query_text": "where is my order?", "customer_tier": "bronze"}
-```
-Tools correctly reject the call, Gemini tells customer to provide order ID.
-
-### Refund request
-```json
-{"query_text": "I want a refund for order ORD-12345", "customer_tier": "gold"}
-```
-SAC calls: order_service -> logistics -> refund -> resolve (4 steps)
-
-### Password reset / Auth
-```json
-{"query_text": "I can't log in, please reset my password", "customer_tier": "silver"}
-```
-SAC calls: customer_service -> auth_service -> resolve (3 steps)
-
-### Policy question
-```json
-{"query_text": "What is your return policy?", "customer_tier": "bronze"}
-```
-SAC calls: knowledge_base -> resolve (2 steps, fastest)
-
-### Shipping tracking
-```json
-{"query_text": "Where is shipment TRK-421806?", "customer_tier": "gold"}
-```
-SAC calls: logistics -> resolve (2 steps)
-
-### Complex multi-intent
-```json
-{"query_text": "My order ORD-99999 is wrong and I also can't access my account", "customer_tier": "gold"}
-```
-SAC calls multiple tools across both intents (6 steps)
-
----
-
-## Understanding the Response
-
-Each response contains:
-
-- **`final_status`**: `resolved` | `escalated` | `routed`
-- **`resolution_text`**: Customer-facing answer (Gemini-synthesized)
-- **`total_reward`**: Higher = better resolution (max ~40 for perfect resolution)
-- **`steps`**: Array of each action taken, including:
-  - `action_id` / `action_name`: What the SAC agent chose
-  - `q_values`: The agent's estimated value for ALL 13 actions (shows its reasoning)
-  - `oracle_consulted`: Whether the LLM oracle was invoked
-  - `tool_result`: Data returned by the backend tool
-- **`tool_results`**: Collected tool outputs used for synthesis
-
----
-
-## Training (if you need to retrain)
-
-### Step 1: Harvest LLM trajectories (DAgger warm-start)
-
-```bash
-.\rl-cas\Scripts\python.exe -m mock.server  # must be running
-.\rl-cas\Scripts\python.exe scripts/harvest_llm_trajectories.py \
-  --episodes 500 --out data/dagger_buffer.pkl --forced-consult-rate 0.10
-```
-
-Takes ~30 min (500 Gemini API calls). Produces a pickle of LLM-led transitions.
-
-### Step 2: Train SAC with warm-start
-
-```bash
-.\rl-cas\Scripts\python.exe scripts/train.py \
-  --episodes 2000 \
-  --warm-start data/dagger_buffer.pkl \
-  --gemini-oracle-prob 0.0 \
-  --eval-freq 100 \
-  --checkpoint-freq 500
-```
-
-Takes ~35 min for 2000 episodes. Checkpoints saved to `checkpoints/`.
-
-### Step 3: Plot training curves
-
-```bash
-.\rl-cas\Scripts\python.exe scripts/plot_training_curves.py
-```
-
-Output: `metrics/training_curves.png`
-
----
-
-## API Endpoints Reference
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/rl-cas/demo/query` | Resolve a customer query (main endpoint) |
-| `GET` | `/rl-cas/demo/actions` | List all 13 available actions |
-| `GET` | `/rl-cas/health` | Health check |
-| `GET` | `/rl-cas/swagger` | Swagger UI docs |
+| Terminal | Command |
+|---|---|
+| **Mock backend** | `uvicorn mock.server:application --port 8000` |
+| **Main server** | `uvicorn server:application --port 8080` |
+| **Harvest** | `python scripts/harvest_llm_trajectories.py --episodes 500 --out data/dagger_buffer.pkl` |
+| **Train** | `python scripts/train.py --warm-start data/dagger_buffer.pkl --episodes 5000` |
+| **Grader** | `python inference.py` |
 
 ---
 
 ## Troubleshooting
 
-| Problem | Cause | Fix |
-|---------|-------|-----|
-| `Connection refused` on tool calls | Mock backend not running | Start `python -m mock.server` first |
-| `SAC checkpoint not found` | Missing checkpoint file | Set `SAC_CHECKPOINT_PATH` env var or run training |
-| First request slow (~10s) | Model loading (one-time) | Normal -- subsequent requests are fast |
-| `ORD-00000` in response | Query didn't include an order ID | Include an order ID like `ORD-12345` in the query |
-| `Auto-escalation` | Policy couldn't resolve in max steps | May happen on very unusual queries; try rephrasing |
-
----
-
-## File Structure (Key Files)
-
-```
-scripts/
-  demo.py                    -- CLI demo (requires --checkpoint)
-  train.py                   -- SAC training entry
-  harvest_llm_trajectories.py -- DAgger trajectory collection
-  serve_env.py               -- OpenEnv HTTP server
-  plot_training_curves.py    -- Training curve visualization
-
-src/
-  api/demo.py                -- FastAPI demo endpoint
-  core/constants.py          -- All hyperparameters and config
-  service/
-    orchestration/
-      workflow.py            -- LangGraph pipeline (triage -> sac_rollout -> synthesis)
-      gemini_engine.py       -- Gemini API wrapper (triage + synthesis)
-    environment/
-      customer_service_env.py -- OpenEnv RL environment
-      llm_oracle.py          -- In-env LLM oracle (action 12)
-      state_manager.py       -- Episode state tracking
-    training/
-      sac_agent.py           -- SAC-Discrete agent
-      trainer.py             -- Training loop
-
-checkpoints/
-  sac_final.pt               -- Trained model (load this for demo)
-
-mock/                        -- Enterprise backend simulator (port 8000)
-```
+| Symptom | Fix |
+|---|---|
+| `QueryRepository: DATA_FILE_NOT_FOUND` | Run Step 4 (`setup_environment.py`) |
+| `SAC checkpoint not found` | Run Step 6 (training) or set `SAC_CHECKPOINT_PATH` env var |
+| `EpisodeManager: OpenAI embeddings failed` | Check `OPENAI_API_KEY` in `.env`; service falls back to TF-IDF automatically |
+| `Connection refused :8000` | Start mock backend (Step 3) |
+| `dagger_buffer.pkl obs dim mismatch` | Delete old pkl and re-run Step 5 |
+| Training is very slow | Set `training_device=cuda` in `.env` if a GPU is available |

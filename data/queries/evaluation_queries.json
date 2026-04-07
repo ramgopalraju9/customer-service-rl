@@ -8,10 +8,11 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
-      "query_text": "Refund request for order ORD-12921 — not as described.",
+      "query_text": "Refund request for order ORD-12921 \u00e2\u20ac\u201d not as described.",
       "category": "refund",
       "customer_tier": "silver",
       "urgency_score": 0.543,
@@ -19,7 +20,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I forgot my password, please help.",
@@ -30,17 +32,19 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "Please update my profile — my last name changed.",
+      "query_text": "Please update my profile \u00e2\u20ac\u201d my last name changed.",
       "category": "account",
       "customer_tier": "bronze",
       "urgency_score": 0.219,
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I need to update my address AND reroute shipment TRK-966651 to the new one.",
@@ -52,7 +56,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "Is order ORD-54442 still on track for delivery this week?",
@@ -63,7 +68,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "My login keeps failing even though the password is correct.",
@@ -74,7 +80,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Where is my package with tracking number TRK-846734?",
@@ -84,7 +91,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Please process a refund for order ORD-78048, wrong item shipped.",
@@ -95,7 +103,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "My order ORD-71264 is taking forever, what's going on?",
@@ -106,7 +115,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Shipment TRK-458653 shows no updates for days.",
@@ -116,7 +126,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I need to update my address AND reroute shipment TRK-821188 to the new one.",
@@ -128,7 +139,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "I'd like to check my lifetime value with you.",
@@ -138,7 +150,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Is shipment TRK-852706 out for delivery today?",
@@ -148,7 +161,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can I get notified when PROD-4069 is restocked?",
@@ -158,7 +172,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I want to refund order ORD-34572, it arrived damaged.",
@@ -169,7 +184,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "How do I start a refund for order ORD-20192?",
@@ -180,7 +196,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Do you have PROD-2571 available right now?",
@@ -190,7 +207,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Shipment TRK-431838 shows no updates for days.",
@@ -200,7 +218,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I can't log in to my account.",
@@ -211,7 +230,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I forgot my password, please help.",
@@ -222,10 +242,11 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "Refund request for order ORD-25703 — not as described.",
+      "query_text": "Refund request for order ORD-25703 \u00e2\u20ac\u201d not as described.",
       "category": "refund",
       "customer_tier": "silver",
       "urgency_score": 0.411,
@@ -233,7 +254,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I need the current location of tracking id TRK-364250.",
@@ -243,7 +265,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What's your return policy?",
@@ -253,7 +276,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can you track shipment TRK-335770 for me?",
@@ -263,7 +287,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "When will order ORD-96207 be delivered?",
@@ -274,7 +299,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Can I get a refund for order ORD-24204?",
@@ -285,10 +311,11 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "Refund request for order ORD-21628 — not as described.",
+      "query_text": "Refund request for order ORD-21628 \u00e2\u20ac\u201d not as described.",
       "category": "refund",
       "customer_tier": "bronze",
       "urgency_score": 0.749,
@@ -296,17 +323,19 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "I can't add PROD-2013 to my cart — is it sold out?",
+      "query_text": "I can't add PROD-2013 to my cart \u00e2\u20ac\u201d is it sold out?",
       "category": "inventory",
       "customer_tier": "bronze",
       "urgency_score": 0.161,
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Where is my order ORD-24897?",
@@ -317,7 +346,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I need to update the email on my account.",
@@ -327,10 +357,11 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
-      "query_text": "I think someone hacked my account — there are orders I didn't place including ORD-71235.",
+      "query_text": "I think someone hacked my account \u00e2\u20ac\u201d there are orders I didn't place including ORD-71235.",
       "category": "complex",
       "customer_tier": "silver",
       "urgency_score": 0.627,
@@ -339,7 +370,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "My order ORD-21230 is taking forever, what's going on?",
@@ -350,7 +382,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Two-factor authentication isn't working for me.",
@@ -361,17 +394,19 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "The carrier for TRK-192366 — which one is it?",
+      "query_text": "The carrier for TRK-192366 \u00e2\u20ac\u201d which one is it?",
       "category": "shipping",
       "customer_tier": "gold",
       "urgency_score": 0.64,
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "How long do refunds usually take?",
@@ -381,7 +416,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "How do I enable two-factor authentication?",
@@ -391,10 +427,11 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
-      "query_text": "I think someone hacked my account — there are orders I didn't place including ORD-55590.",
+      "query_text": "I think someone hacked my account \u00e2\u20ac\u201d there are orders I didn't place including ORD-55590.",
       "category": "complex",
       "customer_tier": "bronze",
       "urgency_score": 0.787,
@@ -403,7 +440,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "I need to update the email on my account.",
@@ -413,7 +451,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What's the latest on tracking id TRK-836011?",
@@ -423,7 +462,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can you change my shipping address on file?",
@@ -433,10 +473,11 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
-      "query_text": "Refund request for order ORD-62597 — not as described.",
+      "query_text": "Refund request for order ORD-62597 \u00e2\u20ac\u201d not as described.",
       "category": "refund",
       "customer_tier": "gold",
       "urgency_score": 0.723,
@@ -444,7 +485,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "What's the availability of product PROD-9519?",
@@ -454,7 +496,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can I see my open support tickets?",
@@ -464,7 +507,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I need the current location of tracking id TRK-342606.",
@@ -474,7 +518,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "My login keeps failing even though the password is correct.",
@@ -485,17 +530,19 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "I can't add PROD-5466 to my cart — is it sold out?",
+      "query_text": "I can't add PROD-5466 to my cart \u00e2\u20ac\u201d is it sold out?",
       "category": "inventory",
       "customer_tier": "gold",
       "urgency_score": 0.336,
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I lost access to my authenticator app, how do I get back in?",
@@ -506,7 +553,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Please check inventory on PROD-6965.",
@@ -516,7 +564,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What's your policy on damaged packages?",
@@ -526,7 +575,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What does your warranty cover?",
@@ -536,7 +586,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "How do I enable two-factor authentication?",
@@ -546,17 +597,19 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
-      "query_text": "Please update my profile — my last name changed.",
+      "query_text": "Please update my profile \u00e2\u20ac\u201d my last name changed.",
       "category": "account",
       "customer_tier": "bronze",
       "urgency_score": 0.238,
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "My order ORD-93904 is taking forever, what's going on?",
@@ -567,7 +620,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "When will PROD-5487 be back in stock?",
@@ -577,7 +631,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What's your return policy?",
@@ -587,7 +642,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Is product PROD-4106 in stock?",
@@ -597,7 +653,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I can't log in to my account.",
@@ -608,10 +665,11 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "I think someone hacked my account — there are orders I didn't place including ORD-30868.",
+      "query_text": "I think someone hacked my account \u00e2\u20ac\u201d there are orders I didn't place including ORD-30868.",
       "category": "complex",
       "customer_tier": "silver",
       "urgency_score": 0.697,
@@ -620,7 +678,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "My order ORD-70641 is taking forever, what's going on?",
@@ -631,7 +690,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Can I get notified when PROD-2065 is restocked?",
@@ -641,7 +701,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "My account seems to be locked out.",
@@ -652,7 +713,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "What's your policy on damaged packages?",
@@ -662,7 +724,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can I see my open support tickets?",
@@ -672,7 +735,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What's the availability of product PROD-2032?",
@@ -682,7 +746,8 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "My shipment TRK-102404 is delayed and I want to cancel order ORD-77928 entirely.",
@@ -694,7 +759,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "Please process a refund for order ORD-38086, wrong item shipped.",
@@ -705,7 +771,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Is shipment TRK-314031 out for delivery today?",
@@ -715,7 +782,8 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Please process a refund for order ORD-50228, wrong item shipped.",
@@ -726,10 +794,11 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "I think someone hacked my account — there are orders I didn't place including ORD-94721.",
+      "query_text": "I think someone hacked my account \u00e2\u20ac\u201d there are orders I didn't place including ORD-94721.",
       "category": "complex",
       "customer_tier": "gold",
       "urgency_score": 0.736,
@@ -738,17 +807,19 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
-      "query_text": "I can't add PROD-3512 to my cart — is it sold out?",
+      "query_text": "I can't add PROD-3512 to my cart \u00e2\u20ac\u201d is it sold out?",
       "category": "inventory",
       "customer_tier": "silver",
       "urgency_score": 0.396,
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I placed order ORD-76464 a week ago and haven't heard anything.",
@@ -759,7 +830,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Please process a refund for order ORD-82853, wrong item shipped.",
@@ -770,10 +842,11 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
-      "query_text": "I think someone hacked my account — there are orders I didn't place including ORD-44443.",
+      "query_text": "I think someone hacked my account \u00e2\u20ac\u201d there are orders I didn't place including ORD-44443.",
       "category": "complex",
       "customer_tier": "silver",
       "urgency_score": 0.633,
@@ -782,7 +855,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "I lost access to my authenticator app, how do I get back in?",
@@ -793,7 +867,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I need to update my address AND reroute shipment TRK-700958 to the new one.",
@@ -805,7 +880,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "I lost access to my authenticator app, how do I get back in?",
@@ -816,7 +892,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I need to update my address AND reroute shipment TRK-679596 to the new one.",
@@ -828,7 +905,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "How do I start a refund for order ORD-10565?",
@@ -839,7 +917,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I'd like to return order ORD-73958 for a full refund.",
@@ -850,7 +929,8 @@
         "invoke_order_service",
         "invoke_refund_service"
       ],
-      "expected_resolution": "Verify order, initiate refund, provide ETA."
+      "expected_resolution": "Verify order, initiate refund, provide ETA.",
+      "difficulty": "medium"
     },
     {
       "query_text": "What does your warranty cover?",
@@ -860,7 +940,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can you track shipment TRK-383215 for me?",
@@ -870,10 +951,11 @@
       "required_tools": [
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Return shipment status, carrier, and ETA."
+      "expected_resolution": "Return shipment status, carrier, and ETA.",
+      "difficulty": "easy"
     },
     {
-      "query_text": "Order ORD-58155 was damaged AND I was charged twice — I need this fixed today.",
+      "query_text": "Order ORD-58155 was damaged AND I was charged twice \u00e2\u20ac\u201d I need this fixed today.",
       "category": "complex",
       "customer_tier": "gold",
       "urgency_score": 0.932,
@@ -882,7 +964,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "I want to close my account.",
@@ -892,7 +975,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "My order ORD-81785 is taking forever, what's going on?",
@@ -903,7 +987,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "How do I contact customer support outside business hours?",
@@ -913,7 +998,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can I see my open support tickets?",
@@ -923,7 +1009,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "I placed order ORD-22322 a week ago and haven't heard anything.",
@@ -934,7 +1021,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I need to reset my password for morgan150@example.com.",
@@ -945,7 +1033,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I placed order ORD-78127 a week ago and haven't heard anything.",
@@ -956,7 +1045,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I placed order ORD-60698 a week ago and haven't heard anything.",
@@ -967,7 +1057,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I'd like to check my lifetime value with you.",
@@ -977,7 +1068,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "Can you explain your shipping policy?",
@@ -987,7 +1079,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What's the availability of product PROD-7270?",
@@ -997,10 +1090,11 @@
       "required_tools": [
         "invoke_inventory_service"
       ],
-      "expected_resolution": "Return stock status and quantity or restock date."
+      "expected_resolution": "Return stock status and quantity or restock date.",
+      "difficulty": "easy"
     },
     {
-      "query_text": "Order ORD-36721 was damaged AND I was charged twice — I need this fixed today.",
+      "query_text": "Order ORD-36721 was damaged AND I was charged twice \u00e2\u20ac\u201d I need this fixed today.",
       "category": "complex",
       "customer_tier": "silver",
       "urgency_score": 0.846,
@@ -1009,7 +1103,8 @@
         "invoke_order_service",
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Gather full context across systems and escalate if needed."
+      "expected_resolution": "Gather full context across systems and escalate if needed.",
+      "difficulty": "hard"
     },
     {
       "query_text": "I'd like to check my lifetime value with you.",
@@ -1019,7 +1114,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     },
     {
       "query_text": "What does your warranty cover?",
@@ -1029,7 +1125,8 @@
       "required_tools": [
         "invoke_knowledge_base"
       ],
-      "expected_resolution": "Return relevant KB article(s) to the customer."
+      "expected_resolution": "Return relevant KB article(s) to the customer.",
+      "difficulty": "easy"
     },
     {
       "query_text": "My login keeps failing even though the password is correct.",
@@ -1040,7 +1137,8 @@
         "invoke_customer_service",
         "invoke_auth_service"
       ],
-      "expected_resolution": "Verify identity and trigger auth reset."
+      "expected_resolution": "Verify identity and trigger auth reset.",
+      "difficulty": "medium"
     },
     {
       "query_text": "Is order ORD-18773 still on track for delivery this week?",
@@ -1051,7 +1149,8 @@
         "invoke_order_service",
         "invoke_logistics_service"
       ],
-      "expected_resolution": "Provide current order status and estimated delivery date."
+      "expected_resolution": "Provide current order status and estimated delivery date.",
+      "difficulty": "medium"
     },
     {
       "query_text": "I need to update the email on my account.",
@@ -1061,7 +1160,8 @@
       "required_tools": [
         "invoke_customer_service"
       ],
-      "expected_resolution": "Fetch customer record and apply requested update."
+      "expected_resolution": "Fetch customer record and apply requested update.",
+      "difficulty": "easy"
     }
   ]
 }
