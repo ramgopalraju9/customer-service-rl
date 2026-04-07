@@ -35,7 +35,6 @@ IGNORE_PATTERNS = [
     # Misc
     ".env",
     ".env.example",
-    "uv.lock",
     "RUNBOOK.md",
     "LICENSE",
     "validation_script.sh",
