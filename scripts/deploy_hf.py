@@ -36,7 +36,6 @@ IGNORE_PATTERNS = [
     ".env",
     ".env.example",
     "uv.lock",
-    "pyproject.toml",
     "RUNBOOK.md",
     "LICENSE",
     "validation_script.sh",
