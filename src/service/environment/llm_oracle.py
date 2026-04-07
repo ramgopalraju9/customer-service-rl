@@ -73,8 +73,8 @@ class OpenAILLMOracle(LLMOracle):
         return {"action_id": action_id, "reasoning": reasoning}
 
 
-# Keep backward-compatible alias so any code still referencing GeminiLLMOracle
-# continues to work without immediate updates.
+# Backward-compatible alias — any code still importing GeminiLLMOracle will
+# transparently use the OpenAI-backed implementation.
 GeminiLLMOracle = OpenAILLMOracle
 
 
@@ -84,7 +84,7 @@ class StubOracle(LLMOracle):
 
     Maps the query category to a sensible first tool. Used during the bulk of
     training episodes so wall-clock stays feasible; a small fraction of
-    episodes still use GeminiLLMOracle so the policy also sees realistic
+    episodes still use OpenAILLMOracle so the policy also sees realistic
     oracle noise.
     """
 
@@ -112,6 +112,7 @@ class StubOracle(LLMOracle):
             "action_id": action_id,
             "reasoning": f"stub oracle: category={state.query_category} -> action={action_id}",
         }
+
 
 
 def action_registry_name(action_id: int) -> str:

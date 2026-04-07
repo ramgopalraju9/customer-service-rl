@@ -23,6 +23,7 @@ from src.core.constants import (
     obs_category_encoding_dim,
     obs_oracle_advice_dim,
     obs_last_tool_failed_dim,
+    obs_ids_present_dim,
 )
 
 
@@ -60,7 +61,7 @@ class CustomerServiceObservation(Observation):
     """
     Observation returned by reset() and step().
 
-    302-dimensional continuous vector assembled from 12 sub-fields:
+    307-dimensional continuous vector assembled from 13 sub-fields:
       query_embedding        : 256 (open AI)
       tools_invoked          : 7   (binary per-tool indicator)
       tool_result_status     : 7   (per-tool: -1 fail / 0 uncalled / 1 success)
@@ -74,6 +75,8 @@ class CustomerServiceObservation(Observation):
       oracle_advice          : 12  (one-hot over actions 0-11; zero unless
                                     the previous step was consult_llm)
       last_tool_failed       : 1   (1.0 if last tool call returned success=false)
+      ids_present            : 5   (binary: order_id, tracking_id, customer_id,
+                                    product_id, email found in query text)
 
     Inherited fields from openenv.core.Observation:
       done: bool
@@ -125,6 +128,11 @@ class CustomerServiceObservation(Observation):
         min_length=obs_last_tool_failed_dim,
         max_length=obs_last_tool_failed_dim,
     )
+    ids_present: List[float] = Field(
+        default_factory=lambda: [0.0] * obs_ids_present_dim,
+        min_length=obs_ids_present_dim,
+        max_length=obs_ids_present_dim,
+    )
 
     def to_numpy(self) -> np.ndarray:
         """Flatten into a single (env_observation_dim,) float32 vector."""
@@ -142,6 +150,7 @@ class CustomerServiceObservation(Observation):
                 np.asarray(self.category_encoding, dtype=np.float32),
                 np.asarray(self.oracle_advice, dtype=np.float32),
                 np.asarray(self.last_tool_failed, dtype=np.float32),
+                np.asarray(self.ids_present, dtype=np.float32),
             ]
         )
         assert arr.shape == (env_observation_dim,), (

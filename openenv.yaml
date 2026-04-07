@@ -3,4 +3,10 @@ name: rl-cas
 type: space
 runtime: fastapi
 app: src.service.environment.openenv_server:app
-port: 8080
+port: 7860
+description: >
+  RL-based Customer Service Agent environment. A SAC-Discrete policy handles
+  customer support queries across 8 intent categories (order_status, refund,
+  account, auth, shipping, inventory, policy, complex) using 7 business tools,
+  5 terminal actions, and 1 LLM oracle meta-action. 307-dim continuous
+  observation space, 13-dim discrete action space, 13-signal reward function.

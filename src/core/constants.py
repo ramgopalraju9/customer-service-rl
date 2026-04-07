@@ -38,14 +38,16 @@ mock_http_pool_maxsize = 20
 # RL Environment — action / observation space
 # =============================================================================
 env_max_steps = 15
-# Observation layout (12 sub-vectors, summing to env_observation_dim = 302):
+# Observation layout (13 sub-vectors, summing to env_observation_dim = 307):
 #   query_embedding(256) + tools_invoked(7) + tool_result_status(7)
 #   + step_number(1) + urgency(1) + customer_tier(3) + tool_result_count(1)
 #   + resolution_confidence(1) + context_features(4) + category_encoding(8)
-#   + oracle_advice(12) + last_tool_failed(1) = 302
+#   + oracle_advice(12) + last_tool_failed(1) + ids_present(5) = 307
 # The oracle_advice sub-vector is a one-hot over actions 0–11 populated the
 # step AFTER the policy selects action 12 (consult_llm); zero otherwise.
-env_observation_dim = 302
+# ids_present flags tell the agent whether structured IDs (ORD-, TRK-, etc.)
+# were found in the customer query, enabling it to decide when to request info.
+env_observation_dim = 307
 env_action_dim = 13
 
 # Observation sub-vector sizes (must sum to env_observation_dim)
@@ -61,6 +63,7 @@ obs_context_features_dim = 4
 obs_category_encoding_dim = 8  # one-hot over 8 query intent types
 obs_oracle_advice_dim = 12  # one-hot over non-meta actions 0–11
 obs_last_tool_failed_dim = 1  # 1.0 if last tool call returned success=false
+obs_ids_present_dim = 5  # binary flags: order_id, tracking_id, customer_id, product_id, email
 
 # Discrete action registry: id -> (type, name)
 # type ∈ {"tool", "terminal", "meta"}
@@ -147,6 +150,12 @@ reward_oracle_consult_cost = -0.6
 reward_irrelevant_tool_penalty = -2.0
 # Penalty when a tool call returns success=false (missing ID, wrong context).
 reward_tool_failure_penalty = -0.5
+# Reward for correctly requesting missing info when required IDs are absent.
+reward_correct_info_request = 1.5
+# Penalty for requesting info when the customer already provided the required ID.
+reward_unnecessary_info_request = -2.0
+# Penalty for calling an ID-requiring tool when the required ID is absent.
+reward_missing_id_tool_call = -1.5
 
 # =============================================================================
 # Data layer — query & knowledge base

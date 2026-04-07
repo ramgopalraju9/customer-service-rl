@@ -10,6 +10,10 @@ Four-node state graph:
 The SAC agent is the primary decider. The OpenAI LLM has two narrow roles:
   - In-env oracle: called only when the policy selects action 12 (consult_llm).
   - Response synthesis: composes prose from structured tool results.
+
+NO GUARDRAILS: The trained SAC policy has ids_present (5-dim) in its
+observation vector so it can decide whether to request information or call
+tools directly.  All action selection is done by the agent.
 """
 
 from typing import Any, Dict, List, Optional, TypedDict
@@ -20,6 +24,7 @@ from langgraph.graph import StateGraph, END
 from src import logger
 from src.core.constants import (
     orch_max_tool_invocations,
+    action_registry as _ACTION_REGISTRY,
 )
 from src.schemas.environment import CustomerServiceAction
 from src.schemas.query import QueryData
@@ -29,7 +34,7 @@ from src.schemas.query import QueryData
 # but lives here because the demo path builds QueryData from the user query
 # rather than sampling from the training corpus.
 _CATEGORY_REQUIRED_TOOLS: Dict[str, List[str]] = {
-    "order_status": ["invoke_order_service"],
+    "order_status": ["invoke_order_service", "invoke_logistics_service"],
     "refund":       ["invoke_order_service", "invoke_refund_service"],
     "account":      ["invoke_customer_service"],
     "auth":         ["invoke_customer_service", "invoke_auth_service"],
@@ -38,6 +43,7 @@ _CATEGORY_REQUIRED_TOOLS: Dict[str, List[str]] = {
     "policy":       ["invoke_knowledge_base"],
     "complex":      ["invoke_customer_service", "invoke_order_service"],
 }
+
 
 
 # ── Workflow state schema ────────────────────────────────────────────────────
@@ -74,55 +80,45 @@ class WorkflowState(TypedDict):
 
 def _build_triage_node(llm_engine):
     """
-    Triage node: classify the query category and urgency.
+    Triage node: classify the query category and assess urgency.
 
-    Uses the LLM to analyse the query and determine:
-      - What category it falls into
-      - How urgent it is
-      - Whether it can be auto-resolved or needs routing
+    Uses llm_engine.classify_category() — a dedicated zero-temperature
+    classification call — to determine the query intent.  This is the ONLY
+    OpenAI call in the triage node; it returns a plain category string, never
+    an action_id.  The SAC policy is the action selector; triage only sets up
+    the correct environment signals (category_encoding, required_tools,
+    resolution_confidence) so the SAC observation is in-distribution.
     """
+    # Categories where the agent must call multiple tools before resolving.
+    _MULTI_STEP_CATEGORIES = {"refund", "auth", "complex"}
+
     def triage(state: WorkflowState) -> WorkflowState:
-        logger.info(f"workflow: triage for query '{state['query_text'][:80]}...'")
+        query_text = state["query_text"]
+        customer_tier = state.get("customer_tier", "bronze")
+        logger.info(f"workflow: triage for query '{query_text[:80]}'")
 
-        # Use the LLM engine for classification via a lightweight prompt
-        from src.schemas.environment import CustomerServiceState
+        # Ask OpenAI to classify — temperature=0.0, returns one of 8 strings.
+        category = llm_engine.classify_category(query_text, customer_tier)
 
-        # Build a minimal state for the engine. query_category must be one
-        # of constants.query_intent_types; "policy" is the neutral default
-        # since it maps to the knowledge_base tool and has no hard prereqs.
-        mock_state = CustomerServiceState(
-            query_text=state["query_text"],
-            query_category="policy",
-            customer_tier=state.get("customer_tier", "bronze"),
-            urgency_score=0.5,
-            step_count=0,
-            resolution_status="in_progress",
-        )
+        # Urgency: gold tier is always high; refund/auth/complex are elevated.
+        if customer_tier == "gold":
+            urgency = 0.8
+        elif category in ("refund", "auth", "complex"):
+            urgency = 0.7
+        else:
+            urgency = 0.5
 
-        decision = llm_engine.decide(mock_state)
+        # should_auto_resolve: True for single-tool categories.
+        # Multi-step queries (refund, auth, complex) need several tools.
+        should_auto_resolve = category not in _MULTI_STEP_CATEGORIES
 
-        # Infer category from the first action the LLM would take. Only
-        # actions 0-6 carry intent information; terminal actions (7-11) are
-        # routing decisions and should fall back to "complex".
-        action_id = decision["action_id"]
-        category_map = {
-            0: "order_status",
-            1: "refund",
-            2: "account",
-            3: "auth",
-            4: "shipping",
-            5: "inventory",
-            6: "policy",
-        }
-        inferred_category = category_map.get(action_id, "complex")
-
-        state["category"] = inferred_category
-        state["urgency"] = 0.7 if state.get("customer_tier") == "gold" else 0.5
-        state["should_auto_resolve"] = action_id < 7  # Tool action → auto resolve
+        state["category"] = category
+        state["urgency"] = urgency
+        state["should_auto_resolve"] = should_auto_resolve
 
         logger.info(
-            f"workflow: triage result category={inferred_category}, "
-            f"urgency={state['urgency']}, auto_resolve={state['should_auto_resolve']}"
+            f"workflow: triage → category={category}, urgency={urgency}, "
+            f"auto_resolve={should_auto_resolve}, tier={customer_tier}"
         )
         return state
 
@@ -133,13 +129,14 @@ def _build_sac_rollout_node(sac_agent, env):
     """
     SAC rollout node: trained policy picks every action, env executes.
 
-    The SAC agent is the primary decider. When it picks action 12
-    (consult_llm), the environment internally calls the LLM oracle and
-    surfaces the advice in the next observation — the policy then decides
-    whether to follow that advice.
+    The SAC agent is the SOLE decider at every step — NO guardrails.
+    The 307-dim observation includes ids_present (5 binary flags) so the
+    agent can see whether order_id, tracking_id, customer_id, product_id,
+    and email are present in the query, enabling it to learn when to
+    request information vs. call tools directly.
 
-    Produces a step trace with Q-values for every action considered,
-    oracle consultation markers, and collected tool results for synthesis.
+    OpenAI is only consulted when SAC itself selects action 12 (consult_llm),
+    and the oracle response appears as a one-hot hint in the NEXT observation.
     """
     def sac_rollout(state: WorkflowState) -> WorkflowState:
         logger.info(f"workflow: sac_rollout started (ep={state.get('episode_id', '?')})")
@@ -149,12 +146,14 @@ def _build_sac_rollout_node(sac_agent, env):
         total_reward = 0.0
 
         category = state.get("category") or "policy"
+        required = list(_CATEGORY_REQUIRED_TOOLS.get(category, []))
+
         user_query = QueryData(
             query_text=state["query_text"],
             category=category,
             customer_tier=state.get("customer_tier") or "bronze",
             urgency_score=float(state.get("urgency") or 0.5),
-            required_tools=list(_CATEGORY_REQUIRED_TOOLS.get(category, [])),
+            required_tools=required,
             expected_resolution="",
         )
 
@@ -165,8 +164,14 @@ def _build_sac_rollout_node(sac_agent, env):
         obs_vec = obs.to_numpy()
         tool_count = 0
 
+        logger.debug(
+            f"workflow: sac_rollout env reset — category={category}, "
+            f"required_tools={required}, tier={user_query.customer_tier}, "
+            f"urgency={user_query.urgency_score}"
+        )
+
         while not obs.done and tool_count < orch_max_tool_invocations:
-            # SAC selects action with Q-value introspection
+            # SAC selects action with Q-value introspection — NO overrides
             action_id, q_values = sac_agent.select_action_with_q(
                 obs_vec, deterministic=True,
             )
@@ -234,10 +239,62 @@ def _build_synthesis_node(llm_engine):
     """
     Synthesis node: LLM composes the customer-facing answer from tool results.
 
-    This is the ONLY place the LLM drives output at inference — the action
-    selection is entirely SAC's responsibility.
+    Special case — request_customer_information (action 8):
+      When SAC terminates with this action the tool_results list is empty and
+      resolution_status="routed". Without special handling the LLM would
+      generate a generic "routed" message. Instead we emit a precise
+      clarifying question that tells the customer exactly what ID is needed.
+      This path skips the LLM entirely (deterministic, fast, zero cost).
+
+    All other outcomes use the full LLM synthesis path.
     """
+    # Category → natural-language clarifying question for missing required ID.
+    _CLARIFICATION_MESSAGES: Dict[str, str] = {
+        "order_status": (
+            "To look up your order status, could you please provide your "
+            "order ID? It usually looks like ORD-XXXXX."
+        ),
+        "refund": (
+            "To process your refund request, could you please share the "
+            "order ID for the item you'd like to return? It usually looks "
+            "like ORD-XXXXX."
+        ),
+        "shipping": (
+            "To track your shipment, could you please provide your tracking "
+            "ID? It usually looks like TRK-XXXXXX."
+        ),
+        "inventory": (
+            "To check availability, could you please share the product ID? "
+            "It usually looks like PROD-XXXX."
+        ),
+    }
+
     def synthesis(state: WorkflowState) -> WorkflowState:
+        steps = state.get("steps", [])
+        last_action = steps[-1]["action_name"] if steps else ""
+
+        # ── request_customer_information shortcut ────────────────────────────
+        # SAC decided more info is needed before proceeding. Generate a
+        # precise clarifying question; skip the (costly) LLM synthesis call.
+        if last_action == "request_customer_information":
+            category = state.get("category", "")
+            msg = _CLARIFICATION_MESSAGES.get(category)
+            if msg:
+                state["resolution_text"] = msg
+                logger.info(
+                    f"workflow: synthesis — clarification request "
+                    f"(category={category}, no LLM call needed)"
+                )
+                return state
+            # Fallback for categories without a specific message (account/auth/complex)
+            state["resolution_text"] = (
+                "To help you further, could you please provide a bit more "
+                "information about your request?"
+            )
+            logger.info("workflow: synthesis — generic clarification request")
+            return state
+
+        # ── Full LLM synthesis for all other outcomes ────────────────────────
         state["resolution_text"] = llm_engine.synthesize_answer(
             query_text=state["query_text"],
             customer_tier=state.get("customer_tier", "bronze"),

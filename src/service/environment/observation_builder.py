@@ -10,7 +10,6 @@ from src.core.constants import (
     obs_tool_result_status_dim,
     obs_category_encoding_dim,
     tool_name_to_index,
-    obs_last_tool_failed_dim,
     query_intent_types,
 )
 from src.schemas.environment import CustomerServiceObservation
@@ -27,7 +26,7 @@ class ObservationBuilder:
     def build(self, state_manager: StateManager) -> CustomerServiceObservation:
         """Assemble a full CustomerServiceObservation from current state."""
 
-        # 1. Query embedding (256-dim Gemini dense, or TF-IDF fallback)
+        # 1. Query embedding (256-dim OpenAI text-embedding-3-small)
         query_embedding = self.episode_manager.encode_query(
             state_manager.query_text
         ).tolist()
@@ -114,6 +113,19 @@ class ObservationBuilder:
         # 12. Last tool failed — immediate decision signal for the policy
         last_tool_failed = [1.0 if state_manager.last_tool_failed else 0.0]
 
+        # 13. IDs present — 5-dim binary vector telling the agent which
+        # structured IDs were found in the customer query (or harvested from
+        # earlier tool results). Order: order_id, tracking_id, customer_id,
+        # product_id, email — matches obs_ids_present_dim in constants.
+        _ids = state_manager.ids_present
+        ids_present_vec = [
+            1.0 if _ids.get("order_id") else 0.0,
+            1.0 if _ids.get("tracking_id") else 0.0,
+            1.0 if _ids.get("customer_id") else 0.0,
+            1.0 if _ids.get("product_id") else 0.0,
+            1.0 if _ids.get("email") else 0.0,
+        ]
+
         return CustomerServiceObservation(
             query_embedding=query_embedding,
             tools_invoked=tools_invoked_vec,
@@ -127,6 +139,7 @@ class ObservationBuilder:
             category_encoding=category_encoding_vec,
             oracle_advice=oracle_advice_vec,
             last_tool_failed=last_tool_failed,
+            ids_present=ids_present_vec,
             done=False,
             reward=None,
             metadata={},

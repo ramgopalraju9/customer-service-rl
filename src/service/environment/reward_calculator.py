@@ -1,5 +1,5 @@
 """
-RewardCalculator — 9-signal reward for the customer service environment.
+RewardCalculator — 13-signal reward for the customer service environment.
 
 Signals (weights sourced from src.core.constants):
   1. Resolution success / failure     (terminal: resolve_query)
@@ -12,6 +12,9 @@ Signals (weights sourced from src.core.constants):
   8. Oracle consult cost               (meta: consult_llm selected)
   9. Irrelevant tool penalty           (every step: tool doesn't match intent)
  10. Tool failure penalty              (every step: tool returned success=false)
+ 11. Correct info request bonus        (terminal: request_customer_information when ID missing)
+ 12. Unnecessary info request penalty  (terminal: request_customer_information when ID present)
+ 13. Missing ID tool call penalty      (every step: tool needs ID but none present)
 """
 
 from typing import List
@@ -32,6 +35,9 @@ from src.core.constants import (
     reward_oracle_consult_cost,
     reward_irrelevant_tool_penalty,
     reward_tool_failure_penalty,
+    reward_correct_info_request,
+    reward_unnecessary_info_request,
+    reward_missing_id_tool_call,
     category_allowed_tools,
     action_registry,
 )
@@ -95,6 +101,38 @@ class RewardCalculator:
         if state_manager.last_tool_failed:
             reward += reward_tool_failure_penalty
 
+        # (11,12) ID-awareness rewards — teach the agent WHEN to request info.
+        # Maps category → required ID key for ID-requiring categories.
+        _CATEGORY_REQUIRED_ID = {
+            "order_status": "order_id",
+            "refund": "order_id",
+            "shipping": "tracking_id",
+            "inventory": "product_id",
+        }
+        if action_name == "request_customer_information":
+            req_id_key = _CATEGORY_REQUIRED_ID.get(state_manager.query_category)
+            if req_id_key:
+                if not state_manager.ids_present.get(req_id_key):
+                    # (11) Correct: ID is missing, asking for it is the right move
+                    reward += reward_correct_info_request
+                else:
+                    # (12) Unnecessary: customer already provided the ID
+                    reward += reward_unnecessary_info_request
+
+        # (13) Missing-ID tool call penalty — calling a tool that requires a
+        # specific ID when that ID was not provided in the query. Teaches the
+        # agent to request information first.
+        _TOOL_REQUIRED_ID = {
+            "invoke_order_service": "order_id",
+            "invoke_refund_service": "order_id",
+            "invoke_logistics_service": "tracking_id",
+            "invoke_inventory_service": "product_id",
+        }
+        if action_name in _TOOL_REQUIRED_ID:
+            req_key = _TOOL_REQUIRED_ID[action_name]
+            if not state_manager.ids_present.get(req_key):
+                reward += reward_missing_id_tool_call
+
         state_manager.add_reward(reward)
         logger.debug(
             f"reward={reward:.3f} action={action_name} "
@@ -136,8 +174,23 @@ class RewardCalculator:
             else:
                 reward += reward_wrong_escalation
 
-        # Routing terminals (billing / tech support / request info) are
-        # neutral by design — no additional reward.
+        elif action_name in (
+            "request_customer_information",
+            "route_to_billing_department",
+            "route_to_technical_support",
+        ):
+            # Routing/requesting terminals are penalised when required tools
+            # have NOT been called — the agent is bailing early instead of
+            # doing its job. If all required tools WERE called, routing is
+            # acceptable (neutral).
+            required_all_called = all(
+                tool in state_manager.tools_invoked
+                for tool in state_manager.required_tools
+            )
+            if not required_all_called and state_manager.required_tools:
+                reward += reward_resolution_failure
+                reward += reward_sentiment_negative
+
         return reward
 
     @staticmethod

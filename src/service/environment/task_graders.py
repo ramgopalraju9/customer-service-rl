@@ -206,11 +206,9 @@ class TriageAndEscalateGrader(BaseGrader):
         # Terminal action score
         if query_category == "complex":
             correct_terminal = terminal == "escalate_to_human_agent"
-        elif query_category in ("account", "auth"):
-            correct_terminal = terminal in (
-                "route_to_technical_support", "escalate_to_human_agent"
-            )
         else:
+            # All non-complex categories (including auth, account) should
+            # resolve after gathering required tool data.
             correct_terminal = terminal == "resolve_query"
         terminal_score = self.TERMINAL_WEIGHT if correct_terminal else 0.0
 

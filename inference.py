@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-inference.py — RL-CAS baseline inference script.
+inference.py — RL-CAS inference script using trained SAC agent.
 
-Runs a deterministic rule-based baseline agent (no trained checkpoint required)
-against all three task types and reports per-task and aggregate hackathon scores.
+Loads the trained SAC checkpoint and runs deterministic policy inference
+against all three task types, reporting per-task and aggregate hackathon scores.
+
+Falls back to a rule-based baseline if no checkpoint is found.
 
 Structured log format (required by hackathon grader):
     [START] episode_id=... query=... category=... tier=...
@@ -12,10 +14,11 @@ Structured log format (required by hackathon grader):
     [END]   episode_id=... status=resolved total_reward=0.92 steps=2
 
 Environment variables:
-    API_BASE_URL   — OpenAI-compatible LLM base URL (optional; falls back to stub)
-    MODEL_NAME     — LLM model name (default: gpt-4o-mini)
-    HF_TOKEN       — HuggingFace token for gated model access (optional)
-    OPENAI_API_KEY — Required if embeddings not pre-cached
+    API_BASE_URL         — OpenAI-compatible LLM base URL (optional; falls back to stub)
+    MODEL_NAME           — LLM model name (default: gpt-4o-mini)
+    HF_TOKEN             — HuggingFace token for gated model access (optional)
+    OPENAI_API_KEY       — Required if embeddings not pre-cached
+    SAC_CHECKPOINT_PATH  — Path to trained SAC checkpoint (default: checkpoints/sac_final.pt)
 
 Runtime target: < 20 min on 2 vCPU / 8GB RAM (5 episodes per task type = 15 total)
 """
@@ -41,6 +44,7 @@ API_BASE_URL: Optional[str] = os.getenv("API_BASE_URL")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "gpt-4o-mini")
 HF_TOKEN: Optional[str] = os.getenv("HF_TOKEN")
 EPISODES_PER_TASK: int = int(os.getenv("EPISODES_PER_TASK", "5"))
+SAC_CHECKPOINT_PATH: str = os.getenv("SAC_CHECKPOINT_PATH", "checkpoints/sac_final.pt")
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -79,48 +83,49 @@ def _make_llm_client():
         return None
 
 
-# ── Rule-based baseline agent ─────────────────────────────────────────────────
+# ── Load trained SAC agent ────────────────────────────────────────────────────
 
-# Category → preferred tool sequence for the baseline policy
+_sac_agent = None  # module-level; loaded once in main()
+
+
+def _load_sac_agent(checkpoint_path: str):
+    """Load SAC agent from checkpoint. Returns None if checkpoint not found."""
+    if not os.path.exists(checkpoint_path):
+        logger.warning(f"SAC checkpoint not found at {checkpoint_path}")
+        return None
+    from src.service.training.sac_agent import SACAgent
+    agent = SACAgent.from_checkpoint(checkpoint_path)
+    logger.info(f"SAC agent loaded from {checkpoint_path} (device={agent.device})")
+    return agent
+
+
+# ── Rule-based fallback agent ─────────────────────────────────────────────────
+
+# Category → preferred tool sequence for the fallback baseline policy.
 _CATEGORY_TOOL_SEQ = {
-    "order_status": ["invoke_order_service"],
+    "order_status": ["invoke_order_service", "invoke_logistics_service"],
     "shipping":     ["invoke_logistics_service"],
     "refund":       ["invoke_order_service", "invoke_refund_service"],
-    "account":      ["invoke_customer_service", "invoke_auth_service"],
-    "auth":         ["invoke_auth_service"],
+    "account":      ["invoke_customer_service"],
+    "auth":         ["invoke_customer_service", "invoke_auth_service"],
     "inventory":    ["invoke_inventory_service"],
     "policy":       ["invoke_knowledge_base"],
-    "complex":      ["invoke_customer_service", "invoke_knowledge_base"],
+    "complex":      ["invoke_customer_service", "invoke_order_service"],
 }
 
-# action name → action id
 _NAME_TO_ID = {name: aid for aid, (_, name) in action_registry.items()}
 
 
-def _baseline_policy(
-    category: str,
-    tools_called: list,
-    step: int,
-    max_steps: int,
-) -> int:
-    """
-    Rule-based baseline: call required tools in order, then resolve.
-    Falls back to escalate for 'complex' queries.
-    Truncates safely if approaching max_steps.
-    """
+def _baseline_policy(category: str, tools_called: list, step: int, max_steps: int) -> int:
+    """Rule-based fallback: call required tools in order, then resolve."""
     preferred_tools = _CATEGORY_TOOL_SEQ.get(category, ["invoke_knowledge_base"])
     remaining_tools = [t for t in preferred_tools if t not in tools_called]
-
-    # If steps are running out, take a terminal action now
     if step >= max_steps - 1:
         if category == "complex":
             return _NAME_TO_ID["escalate_to_human_agent"]
         return _NAME_TO_ID["resolve_query"]
-
     if remaining_tools:
         return _NAME_TO_ID[remaining_tools[0]]
-
-    # All tools called — terminate
     if category == "complex":
         return _NAME_TO_ID["escalate_to_human_agent"]
     return _NAME_TO_ID["resolve_query"]
@@ -134,7 +139,8 @@ def run_episode(
     episode_id: Optional[str] = None,
 ) -> dict:
     """
-    Run one full episode with the baseline policy.
+    Run one full episode using the trained SAC agent (deterministic).
+    Falls back to rule-based baseline if SAC agent is not loaded.
     Returns a dict with episode metadata and trajectory steps.
     """
     eid = episode_id or str(uuid4())
@@ -149,8 +155,17 @@ def run_episode(
     max_steps = env.max_steps
     done = False
 
+    # Convert initial observation to numpy for SAC
+    obs_vec = obs.to_numpy() if _sac_agent is not None else None
+
     while not done:
-        action_id = _baseline_policy(category, tools_called, step, max_steps)
+        if _sac_agent is not None:
+            # ── Trained SAC policy (deterministic greedy) ──
+            action_id = _sac_agent.select_action(obs_vec, deterministic=True)
+        else:
+            # ── Rule-based fallback ──
+            action_id = _baseline_policy(category, tools_called, step, max_steps)
+
         action = CustomerServiceAction(action_id=action_id)
         obs = env.step(action)
 
@@ -160,12 +175,9 @@ def run_episode(
         total_reward += reward
         step += 1
 
-        # Structured STEP log (hackathon format — already emitted by env via hackathon_logger)
-        # We mirror it here with the normalized reward for inference reporting
-        logger.info(
-            f"[STEP]  episode_id={eid} step={step} "
-            f"action={action_name} reward={round(reward, 4)}"
-        )
+        # Update observation vector for next SAC step
+        if _sac_agent is not None:
+            obs_vec = obs.to_numpy()
 
         trajectory.append(TrajectoryStep(
             action_name=action_name,
@@ -203,16 +215,16 @@ def run_task(
     n_episodes: int = EPISODES_PER_TASK,
 ) -> dict:
     """Run n_episodes of a specific task type and return aggregated grader scores."""
+    # Collect ALL matching eval queries and rotate through them
+    matching_queries = [
+        q for q in repo.get_evaluation_queries()
+        if q.category in target_categories
+    ]
     scores = []
     for i in range(n_episodes):
-        # Pick a query matching the target categories
-        query = None
-        for q in repo.get_evaluation_queries():
-            if q.category in target_categories:
-                query = q
-                break
-        # Fallback: random
-        if query is None:
+        if matching_queries:
+            query = matching_queries[i % len(matching_queries)]
+        else:
             query = repo.sample_random_query()
 
         result = run_episode(env, query=query)
@@ -234,8 +246,18 @@ def run_task(
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
+    global _sac_agent
+
+    # ── Load trained SAC agent ───────────────────────────────────────────────
+    _sac_agent = _load_sac_agent(SAC_CHECKPOINT_PATH)
+    policy_mode = "SAC (trained)" if _sac_agent is not None else "rule-based fallback"
+
     logger.info("=" * 60)
-    logger.info("RL-CAS Inference — Hackathon Baseline")
+    logger.info("RL-CAS Inference")
+    logger.info(f"Policy:           {policy_mode}")
+    if _sac_agent is not None:
+        logger.info(f"Checkpoint:       {SAC_CHECKPOINT_PATH}")
+        logger.info(f"Device:           {_sac_agent.device}")
     logger.info(f"Episodes per task: {EPISODES_PER_TASK}")
     logger.info(f"LLM client: {'enabled (' + MODEL_NAME + ')' if API_BASE_URL else 'stub'}")
     logger.info("=" * 60)
@@ -255,7 +277,7 @@ def main():
         llm_oracle=oracle,
     )
 
-    # Optional LLM client (not used by baseline policy but available for extensions)
+    # Optional LLM client (not used by SAC policy but available for extensions)
     _llm = _make_llm_client()
 
     task_results = []

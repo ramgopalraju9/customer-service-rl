@@ -30,21 +30,48 @@ from src.service.environment.observation_builder import ObservationBuilder
 from src.service.environment.reward_calculator import RewardCalculator
 
 
+_singleton_env = None
+
+
 def _build_env() -> CustomerServiceEnvironment:
-    """Zero-arg factory: wire up all dependencies and return a fresh env instance."""
+    """
+    Factory that returns the same environment instance every time.
+
+    OpenEnv's create_app requires a callable factory, but calls it per-request
+    (reset, step, state each get their own call). We need a singleton so that
+    step() sees state set by a previous reset().
+    """
+    global _singleton_env
+    if _singleton_env is not None:
+        return _singleton_env
+
+    from src import logger
+    from src.core.constants import openai_embedding_model
+
     repo = QueryRepository()
     em = EpisodeManager(query_repository=repo)
+
+    # Fail loudly if embeddings fell back to TF-IDF — SAC was trained on
+    # OpenAI embeddings and will produce garbage with a different encoder.
+    if em.mode != "openai":
+        raise RuntimeError(
+            f"EpisodeManager using '{em.mode}' embeddings but SAC requires "
+            f"OpenAI ({openai_embedding_model}). Set OPENAI_API_KEY."
+        )
+    logger.info(f"openenv_server: embeddings OK (mode={em.mode})")
+
     ob = ObservationBuilder(episode_manager=em)
     rc = RewardCalculator()
     te = create_default_tool_executor()
     oracle = StubOracle()
-    return CustomerServiceEnvironment(
+    _singleton_env = CustomerServiceEnvironment(
         tool_executor=te,
         episode_manager=em,
         reward_calculator=rc,
         observation_builder=ob,
         llm_oracle=oracle,
     )
+    return _singleton_env
 
 
 # ── Official OpenEnv app ─────────────────────────────────────────────────────
@@ -58,5 +85,5 @@ app = create_app(
     action_cls=CustomerServiceAction,
     observation_cls=CustomerServiceObservation,
     env_name="rl-cas",
-    max_concurrent_envs=4,
+    max_concurrent_envs=1,
 )

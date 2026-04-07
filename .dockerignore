@@ -1,0 +1,37 @@
+# Virtual environment
+rl-cas/
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# Training artifacts (not needed for serving)
+# Keep checkpoints/sac_final.pt for SAC inference
+checkpoints/sac_ep*.pt
+checkpoints/sac_interrupted.pt
+checkpoints/sac_smoke.pt
+metrics/
+artifacts/
+data/dagger_buffer.pkl
+
+# Tests
+tests/
+
+# Misc
+*.md
+!README.md
+.env
+.env.example

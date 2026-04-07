@@ -117,6 +117,52 @@ class OpenAIEmbeddingEncoder:
         return [self._cache[t] for t in texts]
 
 
+class CacheOnlyEmbeddingEncoder:
+    """Serve pre-cached OpenAI embeddings without an API key.
+
+    Used in Docker / deployment when OPENAI_API_KEY may not be set but all
+    evaluation queries are already cached in data/embeddings_cache.json.
+    Falls back to a zero vector for cache misses (should not happen if the
+    cache was built correctly during training).
+    """
+
+    def __init__(
+        self,
+        output_dim: int = obs_query_embedding_dim,
+        cache_path: str = embedding_cache_file,
+    ):
+        self._output_dim = output_dim
+        self._cache: Dict[str, np.ndarray] = {}
+        self._cache_path = cache_path
+        self._load_cache()
+        if not self._cache:
+            raise RuntimeError(
+                f"CacheOnlyEmbeddingEncoder: no cached embeddings found at {cache_path}"
+            )
+
+    def _load_cache(self) -> None:
+        if os.path.exists(self._cache_path):
+            try:
+                with open(self._cache_path, "r") as f:
+                    raw = json.load(f)
+                for text, vec in raw.items():
+                    self._cache[text] = np.array(vec, dtype=np.float32)
+                logger.info(
+                    f"CacheOnlyEncoder loaded {len(self._cache)} embeddings from {self._cache_path}"
+                )
+            except Exception as e:
+                logger.warning(f"Failed to load embedding cache: {e}")
+
+    def encode(self, text: str) -> np.ndarray:
+        if text in self._cache:
+            return self._cache[text]
+        logger.warning(f"CacheOnlyEncoder: cache miss for '{text[:60]}...', returning zero vector")
+        return np.zeros(self._output_dim, dtype=np.float32)
+
+    def encode_batch(self, texts: list) -> list:
+        return [self.encode(t) for t in texts]
+
+
 class TfidfFallbackEncoder:
     """TF-IDF fallback for offline / no-API-key scenarios."""
 
@@ -174,6 +220,21 @@ class EpisodeManager:
                 )
             except Exception as e:
                 logger.warning(f"OpenAI embeddings failed ({e}), falling back to TF-IDF")
+                self._encoder = TfidfFallbackEncoder(corpus, embedding_dim)
+                self._mode = "tfidf"
+        elif embedding_mode == "openai" and os.path.exists(embedding_cache_file):
+            # No API key but cache exists — serve from cache only
+            try:
+                self._encoder = CacheOnlyEmbeddingEncoder(
+                    output_dim=embedding_dim,
+                )
+                self._mode = "openai"
+                logger.info(
+                    f"EpisodeManager using cached OpenAI embeddings "
+                    f"(no API key, cache-only mode, dim={embedding_dim})"
+                )
+            except Exception as e:
+                logger.warning(f"Cache-only embeddings failed ({e}), falling back to TF-IDF")
                 self._encoder = TfidfFallbackEncoder(corpus, embedding_dim)
                 self._mode = "tfidf"
         else:

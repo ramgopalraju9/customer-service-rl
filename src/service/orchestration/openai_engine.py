@@ -1,16 +1,19 @@
 """
-OpenAIDecisionEngine — LLM-powered action selector for the RL agent.
+OpenAIDecisionEngine — LLM-powered support layer for the SAC-primary RL agent.
 
-Uses an OpenAI-compatible chat-completions endpoint (default: gpt-4o-mini)
-to decide the next action given the current episode state. The model receives
-a structured prompt describing the customer query, tools already invoked, their
-results, and returns a JSON response with the chosen action_id and reasoning.
+Provides three distinct roles alongside the trained SAC policy:
+  1. classify_category()  — triage: classifies incoming query into one of 8
+                             category strings so the SAC environment is
+                             initialised with the correct observation signals
+                             (category_encoding, required_tools).
+  2. decide()             — oracle: called ONLY when SAC selects action 12
+                             (consult_llm); suggests a non-meta action that is
+                             surfaced as a one-hot hint in the NEXT observation.
+                             The SAC policy still decides whether to follow.
+  3. synthesize_answer()  — synthesis: composes the customer-facing reply from
+                             the tool results gathered by the SAC policy.
 
-This provides the "intelligent" action-selection path, complementing
-the SAC-trained policy. It can be used for:
-  - Demo / inference mode (replace the trained policy with LLM reasoning)
-  - Warm-start data collection (generate expert trajectories for SAC)
-  - Hybrid mode (LLM proposes, policy verifies)
+SAC is the PRIMARY action selector. This engine never overrides SAC decisions.
 """
 
 import json
@@ -31,7 +34,30 @@ from src.core.constants import (
 from src.schemas.environment import CustomerServiceState
 
 
-# ── Prompt template ──────────────────────────────────────────────────────────
+# ── Category-classification prompt (triage role) ─────────────────────────────
+# Used ONLY by classify_category(). No action_id — just a category string.
+# Temperature is set to 0.0 for determinism.
+
+_CLASSIFY_SYSTEM = """You are a customer service query classifier.
+Classify the customer query into EXACTLY ONE of these 8 categories:
+
+  order_status : tracking/status of a specific order ("where is my order", "ORD-")
+  refund       : refund, return, cancel, money back requests
+  account      : account/profile details, order history, personal info updates
+  auth         : login problems, password reset, 2FA, locked out, "can't access"
+  shipping     : shipment tracking by tracking ID ("TRK-"), carrier, delivery date
+  inventory    : product stock availability ("PROD-", "in stock", "available")
+  policy       : general FAQ, return policy, "how do I", rules — NOT customer-specific
+  complex      : multiple unrelated issues, fraud, or genuinely ambiguous
+
+Return ONLY valid JSON, nothing else:
+{"category": "<one of the 8 options above>"}"""
+
+_CLASSIFY_USER = 'Customer Query: "{query_text}"\nCustomer Tier: {customer_tier}'
+
+# ── Oracle / in-env decision prompt (SAC consult_llm role) ───────────────────
+# Used ONLY when SAC selects action 12 (consult_llm). The SAC still decides
+# whether to follow the suggestion — this is advisory only.
 
 _SYSTEM_PROMPT = """You are an expert customer service AI agent. Your job is to
 decide the next action to take when handling a customer query. Be conversational,
@@ -128,7 +154,7 @@ _USER_PROMPT = """CURRENT EPISODE STATE:
 ─────────────────────────────────────────────────────────────────────────────
 
 Customer Query: "{query_text}"
-Query Category: {query_category}
+Confirmed Category: {query_category}
 Customer Tier: {customer_tier}
 Urgency Score: {urgency_score:.2f}
 Current Step: {step_count}
@@ -141,12 +167,12 @@ Tool Results Summary: {tool_results_summary}
 ─────────────────────────────────────────────────────────────────────────────
 
 DECISION NEEDED:
-1. Read the customer query carefully
-2. Identify the PRIMARY intent (order? refund? account? policy?)
-3. Match intent to tool using the decision tree above
-4. If already have enough info → resolve
-5. If missing info → invoke appropriate tool
-6. If query unclear → request more information
+1. The Confirmed Category above is correct — use it as ground truth.
+2. Match the category to the tool using the decision tree above.
+3. If required data is present in the query → invoke the appropriate tool.
+4. If required data is MISSING (no ORD-, TRK-, PROD- visible) → use action 8.
+5. If all required tools already called → resolve (action 7).
+6. NEVER pick a terminal action when required tools have not been called yet.
 
 What is the NEXT action?"""
 
@@ -207,6 +233,58 @@ class OpenAIDecisionEngine:
             f"OpenAIDecisionEngine initialised (model={model}, "
             f"temp={temperature}, base_url={base_url or 'default'})"
         )
+
+    def classify_category(self, query_text: str, customer_tier: str = "bronze") -> str:
+        """
+        Triage role: classify the customer query into one of 8 category strings.
+
+        This is the ONLY entry point used by the triage workflow node.
+        It never selects an action_id — it returns a plain category string so
+        the SAC environment can be initialised with correct observation signals
+        (category_encoding, required_tools, resolution_confidence).
+
+        Temperature is fixed at 0.0 for deterministic, reproducible results.
+
+        Args:
+            query_text:    Raw customer query.
+            customer_tier: 'bronze' | 'silver' | 'gold'
+
+        Returns:
+            One of: order_status | refund | account | auth | shipping |
+                    inventory | policy | complex
+        """
+        valid_categories = {
+            "order_status", "refund", "account", "auth",
+            "shipping", "inventory", "policy", "complex",
+        }
+        user_prompt = _CLASSIFY_USER.format(
+            query_text=query_text,
+            customer_tier=customer_tier,
+        )
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": _CLASSIFY_SYSTEM},
+                    {"role": "user",   "content": user_prompt},
+                ],
+                temperature=0.0,
+                max_tokens=32,
+                response_format={"type": "json_object"},
+            )
+            text = (response.choices[0].message.content or "").strip()
+            import json as _json
+            data = _json.loads(text)
+            category = str(data.get("category", "")).strip().lower()
+            if category in valid_categories:
+                logger.info(f"classify_category: '{query_text[:60]}' → {category}")
+                return category
+            logger.warning(
+                f"classify_category: unexpected value '{category}', falling back to 'complex'"
+            )
+        except Exception as exc:
+            logger.error(f"classify_category failed: {exc}; defaulting to 'complex'")
+        return "complex"
 
     def decide(self, state: CustomerServiceState) -> Dict:
         """
@@ -295,15 +373,20 @@ CUSTOMER QUERY:
 CUSTOMER TIER: {customer_tier}
 RESOLUTION STATUS: {resolution_status}
 
-TOOL RESULTS (authoritative data):
+TOOL RESULTS (authoritative data — use ONLY what is here):
 {tool_summary}
 
-RULES:
+STRICT RULES:
 - Answer the customer's question directly in 1-3 sentences.
 - Quote concrete values (order id, status, delivery date, amount, tracking id) when present.
 - Do NOT say "I will check" or "let me look into it" — the data is already here.
 - Do NOT mention tools, actions, or internal systems.
-- If the tool results are empty or irrelevant, politely say you could not find the requested information and suggest next steps.
+- Do NOT invent or guess ANY information not explicitly present in the tool results above.
+- Do NOT use any customer name — address the customer as "you" or "your" only.
+  (The tool results may contain a name field; ignore it for greetings/salutations.)
+- Do NOT add pleasantries like "Dear John" or "Hi Sarah" — start with the answer directly.
+- If the tool results are empty or irrelevant, politely say you could not find the
+  requested information and suggest next steps.
 
 Reply as plain text, no JSON, no markdown."""
 
@@ -313,7 +396,7 @@ Reply as plain text, no JSON, no markdown."""
                 messages=[
                     {"role": "user", "content": synthesis_prompt},
                 ],
-                temperature=0.4,
+                temperature=0.1,
                 max_tokens=1024,
             )
             text = (response.choices[0].message.content or "").strip()
