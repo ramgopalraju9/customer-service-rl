@@ -1,3 +1,12 @@
+---
+title: rl-cas
+emoji: 🤖
+colorFrom: blue
+colorTo: green
+sdk: docker
+app_port: 7860
+---
+
 # RL-CAS: Reinforcement Learning Customer Service Agent
 
 An OpenEnv-compliant reinforcement learning environment that simulates a real-world customer service system. A SAC-Discrete policy learns to resolve customer queries by selecting from business tools, terminal actions, and an LLM oracle meta-action.

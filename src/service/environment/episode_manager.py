@@ -6,9 +6,7 @@ TF-IDF fallback. Produces a fixed-width dense embedding (obs_query_embedding_dim
 used as the leading block of the environment observation vector.
 """
 
-import json
-import os
-from typing import Dict, Optional
+from typing import Optional
 
 import numpy as np
 
@@ -17,7 +15,6 @@ from src.core.constants import (
     openai_api_key,
     openai_base_url,
     openai_embedding_model,
-    embedding_cache_file,
     obs_query_embedding_dim,
 )
 from src.schemas.query import QueryData
@@ -27,9 +24,7 @@ from src.service.data.query_repository import QueryRepository
 class OpenAIEmbeddingEncoder:
     """Dense semantic embeddings via OpenAI text-embedding-3-small.
 
-    Pre-computes and caches embeddings for the training corpus at init.
-    At query time, cache hits are free (dict lookup); cache misses make
-    a single API call and store the result for future use.
+    Always calls the OpenAI API for every encode request (no caching).
 
     The ``dimensions`` parameter lets us project down to ``output_dim``
     (default 256) so the SAC observation vector shape stays unchanged.
@@ -41,7 +36,6 @@ class OpenAIEmbeddingEncoder:
         model: str = openai_embedding_model,
         output_dim: int = obs_query_embedding_dim,
         base_url: Optional[str] = openai_base_url,
-        cache_path: str = embedding_cache_file,
     ):
         from openai import OpenAI
 
@@ -51,116 +45,30 @@ class OpenAIEmbeddingEncoder:
         self._client = OpenAI(**client_kwargs)
         self._model = model
         self._output_dim = output_dim
-        self._cache: Dict[str, np.ndarray] = {}
-        self._cache_path = cache_path
-
-        self._load_cache()
-
-    def _load_cache(self) -> None:
-        """Load cached embeddings from disk if available."""
-        if os.path.exists(self._cache_path):
-            try:
-                with open(self._cache_path, "r") as f:
-                    raw = json.load(f)
-                for text, vec in raw.items():
-                    self._cache[text] = np.array(vec, dtype=np.float32)
-                logger.info(f"Loaded {len(self._cache)} cached embeddings from {self._cache_path}")
-            except Exception as e:
-                logger.warning(f"Failed to load embedding cache: {e}")
-
-    def _save_cache(self) -> None:
-        """Persist embedding cache to disk."""
-        try:
-            os.makedirs(os.path.dirname(self._cache_path) or ".", exist_ok=True)
-            raw = {text: vec.tolist() for text, vec in self._cache.items()}
-            with open(self._cache_path, "w") as f:
-                json.dump(raw, f)
-            logger.debug(f"Saved {len(self._cache)} embeddings to {self._cache_path}")
-        except Exception as e:
-            logger.warning(f"Failed to save embedding cache: {e}")
 
     def encode(self, text: str) -> np.ndarray:
         """Encode a single text, returning (output_dim,) float32 vector."""
-        if text in self._cache:
-            return self._cache[text]
-
         response = self._client.embeddings.create(
             model=self._model,
             input=text,
             dimensions=self._output_dim,
         )
-        vec = np.array(response.data[0].embedding, dtype=np.float32)
-        self._cache[text] = vec
-        self._save_cache()
-        return vec
+        return np.array(response.data[0].embedding, dtype=np.float32)
 
     def encode_batch(self, texts: list) -> list:
-        """Encode multiple texts in batched API calls. Returns list of (output_dim,) vectors.
-
-        Texts already in cache are skipped from the API call.
-        """
-        uncached_texts = [t for t in texts if t not in self._cache]
-        if uncached_texts:
-            # OpenAI supports up to 2048 inputs per call; chunk to be safe.
-            chunk_size = 100
-            for i in range(0, len(uncached_texts), chunk_size):
-                chunk = uncached_texts[i:i + chunk_size]
-                response = self._client.embeddings.create(
-                    model=self._model,
-                    input=chunk,
-                    dimensions=self._output_dim,
-                )
-                for text, emb in zip(chunk, response.data):
-                    self._cache[text] = np.array(emb.embedding, dtype=np.float32)
-            self._save_cache()
-
-        return [self._cache[t] for t in texts]
-
-
-class CacheOnlyEmbeddingEncoder:
-    """Serve pre-cached OpenAI embeddings without an API key.
-
-    Used in Docker / deployment when OPENAI_API_KEY may not be set but all
-    evaluation queries are already cached in data/embeddings_cache.json.
-    Falls back to a zero vector for cache misses (should not happen if the
-    cache was built correctly during training).
-    """
-
-    def __init__(
-        self,
-        output_dim: int = obs_query_embedding_dim,
-        cache_path: str = embedding_cache_file,
-    ):
-        self._output_dim = output_dim
-        self._cache: Dict[str, np.ndarray] = {}
-        self._cache_path = cache_path
-        self._load_cache()
-        if not self._cache:
-            raise RuntimeError(
-                f"CacheOnlyEmbeddingEncoder: no cached embeddings found at {cache_path}"
+        """Encode multiple texts in batched API calls. Returns list of (output_dim,) vectors."""
+        results = []
+        chunk_size = 100
+        for i in range(0, len(texts), chunk_size):
+            chunk = texts[i:i + chunk_size]
+            response = self._client.embeddings.create(
+                model=self._model,
+                input=chunk,
+                dimensions=self._output_dim,
             )
-
-    def _load_cache(self) -> None:
-        if os.path.exists(self._cache_path):
-            try:
-                with open(self._cache_path, "r") as f:
-                    raw = json.load(f)
-                for text, vec in raw.items():
-                    self._cache[text] = np.array(vec, dtype=np.float32)
-                logger.info(
-                    f"CacheOnlyEncoder loaded {len(self._cache)} embeddings from {self._cache_path}"
-                )
-            except Exception as e:
-                logger.warning(f"Failed to load embedding cache: {e}")
-
-    def encode(self, text: str) -> np.ndarray:
-        if text in self._cache:
-            return self._cache[text]
-        logger.warning(f"CacheOnlyEncoder: cache miss for '{text[:60]}...', returning zero vector")
-        return np.zeros(self._output_dim, dtype=np.float32)
-
-    def encode_batch(self, texts: list) -> list:
-        return [self.encode(t) for t in texts]
+            for emb in response.data:
+                results.append(np.array(emb.embedding, dtype=np.float32))
+        return results
 
 
 class TfidfFallbackEncoder:
@@ -207,34 +115,13 @@ class EpisodeManager:
                     api_key=openai_api_key,
                     output_dim=embedding_dim,
                 )
-                # Pre-cache all training + eval queries
-                all_texts = list(corpus)
-                eval_queries = query_repository.get_evaluation_queries()
-                all_texts.extend(q.query_text for q in eval_queries)
-                self._encoder.encode_batch(all_texts)
                 self._mode = "openai"
                 logger.info(
                     f"EpisodeManager using OpenAI embeddings "
-                    f"(model={openai_embedding_model}, dim={embedding_dim}, "
-                    f"cached={len(all_texts)} queries)"
+                    f"(model={openai_embedding_model}, dim={embedding_dim})"
                 )
             except Exception as e:
                 logger.warning(f"OpenAI embeddings failed ({e}), falling back to TF-IDF")
-                self._encoder = TfidfFallbackEncoder(corpus, embedding_dim)
-                self._mode = "tfidf"
-        elif embedding_mode == "openai" and os.path.exists(embedding_cache_file):
-            # No API key but cache exists — serve from cache only
-            try:
-                self._encoder = CacheOnlyEmbeddingEncoder(
-                    output_dim=embedding_dim,
-                )
-                self._mode = "openai"
-                logger.info(
-                    f"EpisodeManager using cached OpenAI embeddings "
-                    f"(no API key, cache-only mode, dim={embedding_dim})"
-                )
-            except Exception as e:
-                logger.warning(f"Cache-only embeddings failed ({e}), falling back to TF-IDF")
                 self._encoder = TfidfFallbackEncoder(corpus, embedding_dim)
                 self._mode = "tfidf"
         else:
