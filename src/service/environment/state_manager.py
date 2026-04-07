@@ -91,6 +91,10 @@ class StateManager:
         self.terminal_action: Optional[str] = None
         self.cumulative_reward: float = 0.0
 
+        # Last action error — populated when a tool returns success=false.
+        # Cleared at the start of each new step.
+        self.last_action_error: Optional[str] = None
+
         # Oracle delegation state. When the policy picks action 12 (consult_llm),
         # the env stores the LLM-suggested action id here so the observation
         # builder can surface it as a one-hot feature on the NEXT step. The
@@ -121,6 +125,11 @@ class StateManager:
         )
         # Track whether this tool call failed (for observation + reward)
         self.last_tool_failed = not result.get("success", False)
+        # Capture error message for the observation
+        if self.last_tool_failed:
+            self.last_action_error = result.get("error") or result.get("message") or "tool call failed"
+        else:
+            self.last_action_error = None
         # Harvest IDs from successful tool responses
         if result.get("success") and isinstance(result.get("data"), dict):
             self._harvest_ids_from_result(result["data"])
@@ -198,6 +207,7 @@ class StateManager:
             resolution_status=self.resolution_status,
             escalation_reason=self.terminal_action or "",
             required_tools=list(self.required_tools),
+            last_action_error=self.last_action_error,
             pending_oracle_advice=self.pending_oracle_advice,
             oracle_consult_count=self.oracle_consult_count,
         )

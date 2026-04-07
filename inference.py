@@ -1,30 +1,24 @@
 #!/usr/bin/env python3
 """
-inference.py — RL-CAS inference script using trained SAC agent.
+inference.py — RL-CAS inference script using LLM-driven policy.
 
-Loads the trained SAC checkpoint and runs deterministic policy inference
-against all three task types, reporting per-task and aggregate hackathon scores.
+The LLM (via OpenAI Client) selects every action by reading the structured
+text observation and calling decide(). No SAC agent, no embeddings.
 
-Falls back to a rule-based baseline if no checkpoint is found.
-
-LLM calls (triage + synthesis) go through the OpenAI-compatible proxy so the
-hackathon validator sees activity on the provided key.
-
-Structured log format (required by hackathon grader):
-    [START] episode_id=... query=... category=... tier=...
-    [STEP]  episode_id=... step=1 action=invoke_order_service reward=0.45
-    [STEP]  episode_id=... step=2 action=resolve_query reward=0.92
-    [END]   episode_id=... status=resolved total_reward=0.92 steps=2
+STDOUT FORMAT (required by hackathon grader):
+    [START] task=<task_name> env=rl-cas model=<model_name>
+    [STEP]  step=<n> action=<action_name> reward=<0.00> done=<true|false> error=<msg|null>
+    [END]   success=<true|false> steps=<n> score=<0.00> rewards=<r1,r2,...>
 
 Environment variables:
-    API_BASE_URL         — LLM proxy base URL (hackathon-injected)
-    API_KEY              — LLM proxy API key (hackathon-injected)
-    MODEL_NAME           — LLM model name (default: gpt-4o-mini)
-    HF_TOKEN             — HuggingFace token for gated model access (optional)
-    OPENAI_API_KEY       — Fallback API key for local dev
-    SAC_CHECKPOINT_PATH  — Path to trained SAC checkpoint (default: checkpoints/sac_final.pt)
+    API_BASE_URL     — LLM proxy base URL (hackathon-injected)
+    MODEL_NAME       — model identifier (default: gpt-4o-mini)
+    HF_TOKEN         — HuggingFace / API key (hackathon-injected)
+    API_KEY          — alternative API key name
+    OPENAI_API_KEY   — fallback for local dev
+    EPISODES_PER_TASK — episodes per task type (default: 5)
 
-Runtime target: < 20 min on 2 vCPU / 8GB RAM (5 episodes per task type = 15 total)
+Runtime target: < 20 min on 2 vCPU / 8GB RAM (5 episodes × 3 tasks = 15 total)
 """
 
 import os
@@ -32,20 +26,23 @@ import sys
 import json
 import time
 import logging
-from typing import Optional
+from typing import List, Optional
 from uuid import uuid4
 
-# ── Configure root logger to stdout (grader reads stdout) ────────────────────
+# ── Configure root logger (debug/info go to stderr; grader reads stdout) ─────
 logging.basicConfig(
     level=logging.INFO,
     format="%(message)s",
-    stream=sys.stdout,
+    stream=sys.stderr,
 )
 logger = logging.getLogger("inference")
 
-# ── Environment setup ────────────────────────────────────────────────────────
+# ── Mandatory environment variables (per hackathon spec) ─────────────────────
+API_KEY: Optional[str] = os.getenv("HF_TOKEN") or os.getenv("API_KEY") or os.getenv("OPENAI_API_KEY")
+API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.openai.com/v1")
+MODEL_NAME: str = os.getenv("MODEL_NAME", "gpt-4o-mini")
 EPISODES_PER_TASK: int = int(os.getenv("EPISODES_PER_TASK", "5"))
-SAC_CHECKPOINT_PATH: str = os.getenv("SAC_CHECKPOINT_PATH", "checkpoints/sac_final.pt")
+BENCHMARK: str = "rl-cas"
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -67,7 +64,28 @@ from src.schemas.environment import CustomerServiceAction
 from src.schemas.query import QueryData
 
 
-# ── LLM engine for triage + synthesis (uses hackathon proxy) ─────────────────
+# ── Mandatory stdout log helpers (exact format per hackathon spec) ────────────
+
+def log_start(task: str, env: str, model: str) -> None:
+    print(f"[START] task={task} env={env} model={model}", flush=True)
+
+
+def log_step(step: int, action: str, reward: float, done: bool, error: Optional[str]) -> None:
+    error_val = error if error else "null"
+    done_val = "true" if done else "false"
+    print(
+        f"[STEP] step={step} action={action} reward={reward:.2f} done={done_val} error={error_val}",
+        flush=True,
+    )
+
+
+def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
+    rewards_str = ",".join(f"{r:.2f}" for r in rewards)
+    success_val = "true" if success else "false"
+    print(f"[END] success={success_val} steps={steps} score={score:.2f} rewards={rewards_str}", flush=True)
+
+
+# ── LLM engine (uses hackathon proxy) ────────────────────────────────────────
 
 _llm_engine = None  # module-level; initialised in main()
 
@@ -75,201 +93,102 @@ _llm_engine = None  # module-level; initialised in main()
 def _make_llm_engine():
     """
     Create an OpenAIDecisionEngine using the hackathon-injected API_BASE_URL
-    and API_KEY / OPENAI_API_KEY. Returns None if no key is available.
-
-    This ensures chat-completion calls go through the LiteLLM proxy so the
-    hackathon validator sees activity on the provided key.
+    and API key. Returns None if no key is available.
+    Uses openai.OpenAI client as required by the hackathon spec.
     """
-    from src.core.constants import openai_api_key, openai_base_url
-    if not openai_api_key:
-        logger.warning("No API key found (API_KEY / OPENAI_API_KEY); LLM engine unavailable")
+    if not API_KEY:
+        logger.warning("No API key found (HF_TOKEN / API_KEY / OPENAI_API_KEY); LLM engine unavailable")
         return None
     try:
         from src.service.orchestration.openai_engine import OpenAIDecisionEngine
         engine = OpenAIDecisionEngine(
-            api_key=openai_api_key,
-            base_url=openai_base_url,
+            api_key=API_KEY,
+            base_url=API_BASE_URL if API_BASE_URL != "https://api.openai.com/v1" else None,
+            model=MODEL_NAME,
         )
-        logger.info(
-            f"LLM engine initialised (base_url={openai_base_url or 'default'}, "
-            f"model={engine.model})"
-        )
+        logger.info(f"LLM engine ready (base_url={API_BASE_URL}, model={MODEL_NAME})")
         return engine
     except Exception as exc:
         logger.warning(f"Failed to create LLM engine: {exc}")
         return None
 
 
-# ── Load trained SAC agent ────────────────────────────────────────────────────
-
-_sac_agent = None  # module-level; loaded once in main()
-
-
-def _load_sac_agent(checkpoint_path: str):
-    """Load SAC agent from checkpoint. Returns None if checkpoint not found."""
-    if not os.path.exists(checkpoint_path):
-        logger.warning(f"SAC checkpoint not found at {checkpoint_path}")
-        return None
-
-    # Guard against Git LFS pointer files (132-byte text stubs)
-    file_size = os.path.getsize(checkpoint_path)
-    if file_size < 1024:
-        with open(checkpoint_path, "rb") as f:
-            header = f.read(40)
-        if b"git-lfs" in header:
-            logger.error(
-                f"SAC checkpoint at {checkpoint_path} is a Git LFS pointer "
-                f"({file_size} bytes), not a real model file. "
-                f"Run 'git lfs pull' to fetch the actual weights."
-            )
-            return None
-
-    try:
-        from src.service.training.sac_agent import SACAgent
-        agent = SACAgent.from_checkpoint(checkpoint_path)
-        logger.info(f"SAC agent loaded from {checkpoint_path} (device={agent.device})")
-        return agent
-    except Exception as exc:
-        logger.error(f"Failed to load SAC checkpoint from {checkpoint_path}: {exc}")
-        return None
-
-
-# ── Rule-based fallback agent ─────────────────────────────────────────────────
-
-# Category → preferred tool sequence for the fallback baseline policy.
-_CATEGORY_TOOL_SEQ = {
-    "order_status": ["invoke_order_service", "invoke_logistics_service"],
-    "shipping":     ["invoke_logistics_service"],
-    "refund":       ["invoke_order_service", "invoke_refund_service"],
-    "account":      ["invoke_customer_service"],
-    "auth":         ["invoke_customer_service", "invoke_auth_service"],
-    "inventory":    ["invoke_inventory_service"],
-    "policy":       ["invoke_knowledge_base"],
-    "complex":      ["invoke_customer_service", "invoke_order_service"],
-}
-
-_NAME_TO_ID = {name: aid for aid, (_, name) in action_registry.items()}
-
-
-def _baseline_policy(category: str, tools_called: list, step: int, max_steps: int) -> int:
-    """Rule-based fallback: call required tools in order, then resolve."""
-    preferred_tools = _CATEGORY_TOOL_SEQ.get(category, ["invoke_knowledge_base"])
-    remaining_tools = [t for t in preferred_tools if t not in tools_called]
-    if step >= max_steps - 1:
-        if category == "complex":
-            return _NAME_TO_ID["escalate_to_human_agent"]
-        return _NAME_TO_ID["resolve_query"]
-    if remaining_tools:
-        return _NAME_TO_ID[remaining_tools[0]]
-    if category == "complex":
-        return _NAME_TO_ID["escalate_to_human_agent"]
-    return _NAME_TO_ID["resolve_query"]
-
-
 # ── Episode runner ────────────────────────────────────────────────────────────
 
 def run_episode(
     env: CustomerServiceEnvironment,
+    task_name: str,
     query: Optional[QueryData] = None,
     episode_id: Optional[str] = None,
 ) -> dict:
     """
-    Run one full episode using the trained SAC agent (deterministic).
-    Falls back to rule-based baseline if SAC agent is not loaded.
-
-    When the LLM engine is available, triage (classify_category) and synthesis
-    (synthesize_answer) are run through the hackathon LiteLLM proxy so the
-    grader sees API activity on the provided key.
-
-    Returns a dict with episode metadata and trajectory steps.
+    Run one full episode. The LLM decides every action via decide().
+    Emits [START], [STEP]…, [END] to stdout per the hackathon spec.
+    [END] is always emitted, even on exception.
     """
     eid = episode_id or str(uuid4())
+    rewards: List[float] = []
+    steps_taken = 0
+    success = False
+    score = 0.0
 
-    # ── LLM triage: classify the query via the proxy ─────────────────────
-    if _llm_engine is not None and query is not None:
-        try:
-            llm_category = _llm_engine.classify_category(
-                query.query_text, query.customer_tier,
-            )
-            logger.info(
-                f"LLM triage: '{query.query_text[:60]}' → {llm_category} "
-                f"(query label: {query.category})"
-            )
-        except Exception as exc:
-            logger.warning(f"LLM triage failed ({exc}); using query label")
+    log_start(task=task_name, env=BENCHMARK, model=MODEL_NAME)
 
-    obs = env.reset(episode_id=eid, query=query)
+    try:
+        obs = env.reset(episode_id=eid, query=query)
+        done = False
+        step = 0
 
-    state = env.state
-    category = state.query_category
-    tools_called = []
-    trajectory = []
-    total_reward = 0.0
-    step = 0
-    max_steps = env.max_steps
-    done = False
+        while not done:
+            # LLM selects the next action by reading the current state
+            error_str: Optional[str] = None
+            action_id = 7  # fallback: resolve_query
 
-    # Convert initial observation to numpy for SAC
-    obs_vec = obs.to_numpy() if _sac_agent is not None else None
+            if _llm_engine is not None:
+                try:
+                    decision = _llm_engine.decide(env.state)
+                    action_id = int(decision.get("action_id", 7))
+                    # Never let LLM pick consult_llm (action 12) — it IS the agent
+                    if action_id == 12:
+                        action_id = 7
+                except Exception as exc:
+                    error_str = str(exc)
+                    logger.warning(f"LLM decide failed: {exc}; using resolve_query")
 
-    while not done:
-        if _sac_agent is not None:
-            # ── Trained SAC policy (deterministic greedy) ──
-            action_id = _sac_agent.select_action(obs_vec, deterministic=True)
-        else:
-            # ── Rule-based fallback ──
-            action_id = _baseline_policy(category, tools_called, step, max_steps)
+            action = CustomerServiceAction(action_id=action_id)
+            obs = env.step(action)
 
-        action = CustomerServiceAction(action_id=action_id)
-        obs = env.step(action)
+            _, action_name = action_registry[action_id]
+            reward = float(obs.reward or 0.0)
+            done = bool(obs.done)
+            step += 1
+            steps_taken = step
+            rewards.append(reward)
 
-        _, action_name = action_registry[action_id]
-        action_type = action_registry[action_id][0]
-        reward = float(obs.reward or 0.0)
-        total_reward += reward
-        step += 1
+            # Capture error from observation if present
+            if obs.last_action_error and not error_str:
+                error_str = obs.last_action_error
 
-        # Update observation vector for next SAC step
-        if _sac_agent is not None:
-            obs_vec = obs.to_numpy()
+            log_step(step=step, action=action_name, reward=reward, done=done, error=error_str)
 
-        trajectory.append(TrajectoryStep(
-            action_name=action_name,
-            action_type=action_type,
-            reward=reward,
-            step=step,
-        ))
+        final_state = env.state
+        resolution_status = final_state.resolution_status
+        success = resolution_status in ("resolved", "escalated")
 
-        if action_type == "tool":
-            tools_called.append(action_name)
-
-        done = obs.done
-
-    final_state = env.state
-
-    # ── LLM synthesis: compose customer-facing answer via the proxy ───────
-    resolution_text = ""
-    if _llm_engine is not None and query is not None:
-        try:
-            resolution_text = _llm_engine.synthesize_answer(
-                query_text=query.query_text,
-                customer_tier=query.customer_tier,
-                tool_results=final_state.tool_results,
-                resolution_status=final_state.resolution_status,
-            )
-        except Exception as exc:
-            logger.warning(f"LLM synthesis failed ({exc})")
+    except Exception as exc:
+        logger.error(f"Episode {eid} failed: {exc}")
+        success = False
+    finally:
+        # [END] always emitted (even on exception)
+        score = min(max(sum(rewards) / max(abs(sum(rewards)), 1.0), 0.0), 1.0) if rewards else 0.0
+        log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
 
     return {
         "episode_id": eid,
-        "category": category,
-        "status": final_state.resolution_status,
-        "steps": step,
-        "total_reward": total_reward,
-        "tools_called": tools_called,
-        "required_tools": final_state.required_tools,
-        "trajectory": trajectory,
-        "resolution_text": resolution_text,
+        "steps": steps_taken,
+        "rewards": rewards,
+        "score": score,
+        "success": success,
     }
 
 
@@ -284,28 +203,57 @@ def run_task(
     n_episodes: int = EPISODES_PER_TASK,
 ) -> dict:
     """Run n_episodes of a specific task type and return aggregated grader scores."""
-    # Collect ALL matching eval queries and rotate through them
     matching_queries = [
         q for q in repo.get_evaluation_queries()
         if q.category in target_categories
     ]
-    scores = []
-    for i in range(n_episodes):
-        if matching_queries:
-            query = matching_queries[i % len(matching_queries)]
-        else:
-            query = repo.sample_random_query()
 
-        result = run_episode(env, query=query)
-        score = grader.score_trajectory(
-            steps=result["trajectory"],
-            required_tools=result["required_tools"],
-            query_category=result["category"],
+    scores = []
+    trajectory_results = []
+
+    for i in range(n_episodes):
+        query = matching_queries[i % len(matching_queries)] if matching_queries else repo.sample_random_query()
+
+        # Run the episode (emits [START]/[STEP]/[END] to stdout)
+        result = run_episode(env, task_name=task_name, query=query)
+
+        # Score via the task grader (for the summary)
+        final_state = None
+        try:
+            final_state = env.state
+        except Exception:
+            pass
+
+        required_tools = (final_state.required_tools if final_state else []) or []
+        query_category = query.category
+
+        # Build trajectory from env step metadata
+        trajectory: List[TrajectoryStep] = []
+        if final_state:
+            for tr in final_state.tool_results:
+                trajectory.append(TrajectoryStep(
+                    action_name=tr.get("tool", ""),
+                    action_type="tool",
+                    reward=0.0,
+                    step=tr.get("step", 0),
+                ))
+            if final_state.resolution_status in ("resolved", "escalated", "routed"):
+                trajectory.append(TrajectoryStep(
+                    action_name=final_state.escalation_reason or "resolve_query",
+                    action_type="terminal",
+                    reward=0.0,
+                    step=final_state.step_count,
+                ))
+
+        grader_score = grader.score_trajectory(
+            steps=trajectory,
+            required_tools=required_tools,
+            query_category=query_category,
         )
-        scores.append(score)
+        scores.append(grader_score)
         logger.info(
-            f"[TASK]  task={task_name} episode={i+1}/{n_episodes} "
-            f"score={round(score, 4)} category={result['category']}"
+            f"[TASK] task={task_name} episode={i+1}/{n_episodes} "
+            f"grader_score={round(grader_score, 4)} category={query_category}"
         )
 
     avg = sum(scores) / len(scores) if scores else 0.0
@@ -315,29 +263,22 @@ def run_task(
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
-    global _sac_agent, _llm_engine
+    global _llm_engine
 
-    # ── Load trained SAC agent ───────────────────────────────────────────────
-    _sac_agent = _load_sac_agent(SAC_CHECKPOINT_PATH)
-    policy_mode = "SAC (trained)" if _sac_agent is not None else "rule-based fallback"
-
-    # ── Initialise LLM engine for triage + synthesis (uses hackathon proxy) ──
     _llm_engine = _make_llm_engine()
 
     logger.info("=" * 60)
-    logger.info("RL-CAS Inference")
-    logger.info(f"Policy:           {policy_mode}")
-    logger.info(f"LLM engine:       {'active' if _llm_engine else 'unavailable'}")
-    if _sac_agent is not None:
-        logger.info(f"Checkpoint:       {SAC_CHECKPOINT_PATH}")
-        logger.info(f"Device:           {_sac_agent.device}")
+    logger.info("RL-CAS Inference (LLM-primary agent)")
+    logger.info(f"Model:            {MODEL_NAME}")
+    logger.info(f"API base URL:     {API_BASE_URL}")
+    logger.info(f"LLM engine:       {'active' if _llm_engine else 'UNAVAILABLE'}")
     logger.info(f"Episodes per task: {EPISODES_PER_TASK}")
     logger.info("=" * 60)
 
-    # Build environment
+    # Build environment (no embeddings, no SAC checkpoint)
     repo = QueryRepository()
     em = EpisodeManager(query_repository=repo)
-    ob = ObservationBuilder(episode_manager=em)
+    ob = ObservationBuilder()
     rc = RewardCalculator()
     te = create_default_tool_executor()
     oracle = StubOracle()
@@ -348,8 +289,6 @@ def main():
         observation_builder=ob,
         llm_oracle=oracle,
     )
-
-    # Optional LLM client removed — _llm_engine handles all LLM calls now
 
     task_results = []
     start_time = time.time()
@@ -403,13 +342,13 @@ def main():
     logger.info(f"  Elapsed: {elapsed:.1f}s")
     logger.info("=" * 60)
 
-    # Machine-readable JSON summary to stdout (for CI / grader)
+    # Machine-readable JSON summary (for CI / grader)
     summary = {
         "tasks": task_results,
         "aggregate_score": round(aggregate, 4),
         "elapsed_seconds": round(elapsed, 1),
     }
-    print("\n[SUMMARY_JSON]", json.dumps(summary))
+    print("\n[SUMMARY_JSON]", json.dumps(summary), flush=True)
 
     return 0 if aggregate >= 0.5 else 1
 

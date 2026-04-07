@@ -7,7 +7,6 @@ requests==2.32.3
 # RL Framework (strict: use openenv.core as-is, do not replace)
 openenv-core==0.2.3
 numpy==2.4.4
-torch==2.11.0
 
 # Orchestration (pinned to avoid pip resolution loop)
 langgraph==1.1.6
@@ -17,7 +16,6 @@ langchain-core==1.2.26
 openai==2.30.0
 
 # Data & ML
-scikit-learn==1.8.0
 pandas==3.0.2
 
 # Utilities

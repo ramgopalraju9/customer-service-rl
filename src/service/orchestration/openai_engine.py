@@ -1,19 +1,17 @@
 """
-OpenAIDecisionEngine — LLM-powered support layer for the SAC-primary RL agent.
+OpenAIDecisionEngine — LLM-primary action selector for the RL-CAS environment.
 
-Provides three distinct roles alongside the trained SAC policy:
-  1. classify_category()  — triage: classifies incoming query into one of 8
-                             category strings so the SAC environment is
-                             initialised with the correct observation signals
-                             (category_encoding, required_tools).
-  2. decide()             — oracle: called ONLY when SAC selects action 12
-                             (consult_llm); suggests a non-meta action that is
-                             surfaced as a one-hot hint in the NEXT observation.
-                             The SAC policy still decides whether to follow.
+Provides three roles:
+  1. classify_category()  — triage: classifies the incoming query into one of 8
+                             category strings so the environment is initialised
+                             with the correct context (category, required_tools).
+  2. decide()             — action selection: called at every step; reads the
+                             structured text CustomerServiceState and returns the
+                             next action_id (0–11, excluding 12/consult_llm).
   3. synthesize_answer()  — synthesis: composes the customer-facing reply from
-                             the tool results gathered by the SAC policy.
+                             the tool results gathered during the episode.
 
-SAC is the PRIMARY action selector. This engine never overrides SAC decisions.
+The LLM is the PRIMARY action selector. No SAC agent or numeric embeddings.
 """
 
 import json
@@ -240,8 +238,8 @@ class OpenAIDecisionEngine:
 
         This is the ONLY entry point used by the triage workflow node.
         It never selects an action_id — it returns a plain category string so
-        the SAC environment can be initialised with correct observation signals
-        (category_encoding, required_tools, resolution_confidence).
+        the environment can be initialised with the correct context
+        (category, required_tools).
 
         Temperature is fixed at 0.0 for deterministic, reproducible results.
 

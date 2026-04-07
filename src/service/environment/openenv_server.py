@@ -46,24 +46,14 @@ def _build_env() -> CustomerServiceEnvironment:
         return _singleton_env
 
     from src import logger
-    from src.core.constants import openai_embedding_model
 
     repo = QueryRepository()
     em = EpisodeManager(query_repository=repo)
-
-    # Fail loudly if embeddings fell back to TF-IDF — SAC was trained on
-    # OpenAI embeddings and will produce garbage with a different encoder.
-    if em.mode != "openai":
-        raise RuntimeError(
-            f"EpisodeManager using '{em.mode}' embeddings but SAC requires "
-            f"OpenAI ({openai_embedding_model}). Set OPENAI_API_KEY."
-        )
-    logger.info(f"openenv_server: embeddings OK (mode={em.mode})")
-
-    ob = ObservationBuilder(episode_manager=em)
+    ob = ObservationBuilder()
     rc = RewardCalculator()
     te = create_default_tool_executor()
     oracle = StubOracle()
+
     _singleton_env = CustomerServiceEnvironment(
         tool_executor=te,
         episode_manager=em,
@@ -71,6 +61,7 @@ def _build_env() -> CustomerServiceEnvironment:
         observation_builder=ob,
         llm_oracle=oracle,
     )
+    logger.info("openenv_server: environment ready (LLM-agent-compatible, no embeddings)")
     return _singleton_env
 
 

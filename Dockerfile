@@ -17,8 +17,6 @@ COPY . .
 RUN chmod +x entrypoint.sh
 
 # Verify critical files exist
-RUN test -f checkpoints/sac_final.pt && echo "SAC checkpoint OK" || echo "WARNING: no SAC checkpoint"
-RUN test -f data/embeddings_cache.json && echo "Embeddings cache OK" || echo "WARNING: no embeddings cache"
 RUN test -f openenv.yaml && echo "openenv.yaml OK"
 
 # Environment variables expected by hackathon grader / OpenEnv
@@ -28,7 +26,6 @@ ENV HF_TOKEN=""
 ENV API_KEY=""
 ENV OPENAI_API_KEY=""
 ENV mock_api_base_url="http://localhost:8000"
-ENV SAC_CHECKPOINT_PATH="checkpoints/sac_final.pt"
 
 # HF Spaces expects port 7860
 EXPOSE 7860
