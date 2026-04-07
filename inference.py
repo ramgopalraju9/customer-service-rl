@@ -110,10 +110,28 @@ def _load_sac_agent(checkpoint_path: str):
     if not os.path.exists(checkpoint_path):
         logger.warning(f"SAC checkpoint not found at {checkpoint_path}")
         return None
-    from src.service.training.sac_agent import SACAgent
-    agent = SACAgent.from_checkpoint(checkpoint_path)
-    logger.info(f"SAC agent loaded from {checkpoint_path} (device={agent.device})")
-    return agent
+
+    # Guard against Git LFS pointer files (132-byte text stubs)
+    file_size = os.path.getsize(checkpoint_path)
+    if file_size < 1024:
+        with open(checkpoint_path, "rb") as f:
+            header = f.read(40)
+        if b"git-lfs" in header:
+            logger.error(
+                f"SAC checkpoint at {checkpoint_path} is a Git LFS pointer "
+                f"({file_size} bytes), not a real model file. "
+                f"Run 'git lfs pull' to fetch the actual weights."
+            )
+            return None
+
+    try:
+        from src.service.training.sac_agent import SACAgent
+        agent = SACAgent.from_checkpoint(checkpoint_path)
+        logger.info(f"SAC agent loaded from {checkpoint_path} (device={agent.device})")
+        return agent
+    except Exception as exc:
+        logger.error(f"Failed to load SAC checkpoint from {checkpoint_path}: {exc}")
+        return None
 
 
 # ── Rule-based fallback agent ─────────────────────────────────────────────────

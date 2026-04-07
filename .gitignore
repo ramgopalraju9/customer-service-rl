@@ -14,14 +14,14 @@ __pycache__/
 .claude/
 .vscode/
 
-# Checkpoints and models
-checkpoints/
-*.pt
+# Checkpoints and models (keep sac_final.pt — required for inference)
+checkpoints/*
+!checkpoints/sac_final.pt
 *.pth
 
-# Generated data (optional, but usually good to ignore in Git if large or reproducible)
-# metrics/
-# data/
+# Generated data (large / reproducible)
+data/dagger_buffer.pkl
+metrics/
 
 # MacOS
 .DS_Store
