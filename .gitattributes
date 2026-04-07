@@ -1,0 +1,9 @@
+# Force LF line endings for shell scripts and Docker files (must run on Linux)
+*.sh        text eol=lf
+entrypoint.sh text eol=lf
+Dockerfile  text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+# Windows files keep CRLF
+*.ps1       text eol=crlf
+*.bat       text eol=crlf
