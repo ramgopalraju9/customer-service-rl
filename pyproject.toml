@@ -26,6 +26,9 @@ dependencies = [
     "python-dotenv==1.2.2",
 ]
 
+[project.scripts]
+server = "server.app:main"
+
 [tool.openenv]
 app = "src.service.environment.openenv_server:app"
 port = 7860
