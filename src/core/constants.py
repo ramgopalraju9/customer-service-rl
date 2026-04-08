@@ -121,6 +121,14 @@ reward_unnecessary_info_request = -2.0
 reward_missing_id_tool_call = -1.5
 
 # =============================================================================
+# Task scoring bounds — ensure scores are strictly in (0, 1)
+# =============================================================================
+# Hackathon requires task scores to be strictly between 0 and 1 (exclusive).
+# Use these epsilon values to clamp scores away from exact 0.0 and 1.0.
+task_score_epsilon_min = 0.01  # Minimum score (>0.0)
+task_score_epsilon_max = 0.99  # Maximum score (<1.0)
+
+# =============================================================================
 # Data layer — query & knowledge base
 # =============================================================================
 data_queries_dir = "data/queries"

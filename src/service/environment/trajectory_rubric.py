@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
+from src.core.constants import task_score_epsilon_min, task_score_epsilon_max
 from src.service.environment.task_graders import (
     BaseGrader,
     TrajectoryStep,
@@ -69,8 +70,13 @@ class TrajectoryRubric:
     def aggregate(self) -> float:
         """Return mean score across all scored trajectories."""
         if not self._scores:
-            return 0.0
-        return round(sum(self._scores) / len(self._scores), 4)
+            # Return middle value instead of 0.0 to stay strictly in (0, 1)
+            return 0.5
+        mean_score = sum(self._scores) / len(self._scores)
+        # Ensure mean is clamped to epsilon bounds
+        mean_score = max(mean_score, task_score_epsilon_min)
+        mean_score = min(mean_score, task_score_epsilon_max)
+        return round(mean_score, 4)
 
     def reset(self) -> None:
         """Clear accumulated scores (use between evaluation runs)."""
@@ -85,9 +91,10 @@ class TrajectoryRubric:
     @staticmethod
     def normalize_raw_reward(raw: float, min_r: float = -8.0, max_r: float = 30.0) -> float:
         """
-        Map a raw training reward to [0.0, 1.0] via min-max normalization.
+        Map a raw training reward to (0.0, 1.0) via min-max normalization.
 
         Used ONLY for logging/reporting — SAC training uses the raw values.
+        Scores are clamped strictly between epsilon_min and epsilon_max.
 
         Args:
             raw:   Raw reward from reward_calculator.py.
@@ -95,9 +102,11 @@ class TrajectoryRubric:
             max_r: Maximum possible raw reward (full success + speed + efficiency).
 
         Returns:
-            Clipped value in [0.0, 1.0].
+            Value strictly in (0.0, 1.0) → [epsilon_min, epsilon_max].
         """
         if max_r <= min_r:
-            return 0.0
+            return 0.5  # Middle value if range is invalid
         normalized = (raw - min_r) / (max_r - min_r)
-        return round(max(0.0, min(1.0, normalized)), 4)
+        # Clamp to epsilon bounds instead of [0.0, 1.0]
+        normalized = max(task_score_epsilon_min, min(task_score_epsilon_max, normalized))
+        return round(normalized, 4)

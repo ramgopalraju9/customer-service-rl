@@ -52,6 +52,7 @@ from src.core.constants import EPISODES_PER_TASK
 from src.core.constants import API_KEY
 from src.core.constants import API_BASE_URL
 from src.core.constants import MODEL_NAME
+from src.core.constants import task_score_epsilon_min, task_score_epsilon_max
 
 from src.core.constants import action_registry
 from src.service.data.query_repository import QueryRepository
@@ -187,7 +188,12 @@ def run_episode(
         success = False
     finally:
         # [END] always emitted (even on exception)
-        score = min(max(sum(rewards) / max(abs(sum(rewards)), 1.0), 0.0), 1.0) if rewards else 0.0
+        # Score clamped to epsilon bounds to stay strictly in (0, 1)
+        if rewards:
+            raw_score = sum(rewards) / max(abs(sum(rewards)), 1.0)
+            score = max(task_score_epsilon_min, min(task_score_epsilon_max, raw_score))
+        else:
+            score = 0.5  # Middle value when no rewards collected
         log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
 
     return {

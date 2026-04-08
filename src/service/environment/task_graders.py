@@ -26,6 +26,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Optional
 
+from src.core.constants import task_score_epsilon_min, task_score_epsilon_max
+
 
 # ── Trajectory step type ─────────────────────────────────────────────────────
 
@@ -114,10 +116,13 @@ class SingleToolResolveGrader(BaseGrader):
         resolved = terminal == "resolve_query"
 
         if correct_tool_called and resolved:
-            return 1.0
+            # Perfect score: clamp to epsilon_max to stay strictly < 1.0
+            return task_score_epsilon_max
         if resolved:
+            # Partial credit: middle ground
             return 0.5
-        return 0.0
+        # Failure: clamp to epsilon_min to stay strictly > 0.0
+        return task_score_epsilon_min
 
 
 # ── Medium ────────────────────────────────────────────────────────────────────
@@ -149,7 +154,7 @@ class MultiToolResolveGrader(BaseGrader):
 
         if not required:
             # No required tools specified — fall back to easy grader logic
-            return 1.0 if terminal == "resolve_query" else 0.0
+            return task_score_epsilon_max if terminal == "resolve_query" else task_score_epsilon_min
 
         n = len(required)
         tool_weight = (1.0 - self.RESOLVE_BONUS) / n
@@ -162,7 +167,10 @@ class MultiToolResolveGrader(BaseGrader):
         if terminal == "resolve_query":
             score += self.RESOLVE_BONUS
 
-        return round(min(score, 1.0), 4)
+        # Clamp to strictly between epsilon_min and epsilon_max
+        score = min(score, task_score_epsilon_max)
+        score = max(score, task_score_epsilon_min)
+        return round(score, 4)
 
 
 # ── Hard ──────────────────────────────────────────────────────────────────────
@@ -221,7 +229,10 @@ class TriageAndEscalateGrader(BaseGrader):
             )
 
         total = tool_score + terminal_score + efficiency_score
-        return round(min(total, 1.0), 4)
+        # Clamp to strictly between epsilon_min and epsilon_max
+        total = min(total, task_score_epsilon_max)
+        total = max(total, task_score_epsilon_min)
+        return round(total, 4)
 
 
 # ── Registry ─────────────────────────────────────────────────────────────────
