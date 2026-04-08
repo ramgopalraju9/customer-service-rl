@@ -142,8 +142,8 @@ llm_temperature = 0.3
 llm_max_output_tokens = 1024
 
 API_KEY: Optional[str] = os.getenv("HF_TOKEN") or os.getenv("API_KEY") or os.getenv("OPENAI_API_KEY")
-API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.openai.com/v1")
-MODEL_NAME: str = os.getenv("MODEL_NAME", "gpt-4o-mini")
+API_BASE_URL: str = os.getenv("API_BASE_URL")
+MODEL_NAME: str = os.getenv("MODEL_NAME")
 EPISODES_PER_TASK: int = int(os.getenv("EPISODES_PER_TASK", "5"))
 BENCHMARK: str = "rl-cas"
 
