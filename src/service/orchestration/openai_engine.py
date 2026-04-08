@@ -294,6 +294,10 @@ class OpenAIDecisionEngine:
         Returns:
             dict with keys: action_id (int), reasoning (str)
         """
+        logger.debug(f"Deciding action for state: query='{state.query_text[:50]}', "
+                     f"category='{state.query_category}', tier='{state.customer_tier}', "
+                     f"urgency={state.urgency_score:.2f}, step={state.step_count}, "
+                     f"tools_invoked={state.tools_invoked_names}")
         system_prompt = _SYSTEM_PROMPT.format(actions_list=self._actions_list)
         user_prompt = _USER_PROMPT.format(
             query_text=state.query_text,
@@ -317,7 +321,7 @@ class OpenAIDecisionEngine:
                 max_tokens=self.max_output_tokens,
                 response_format={"type": "json_object"},
             )
-
+            logger.info(f"LLM response raw text: {response.choices[0].message.content[:200]}")
             text = response.choices[0].message.content or ""
             result = self._parse_response(text)
             logger.debug(
