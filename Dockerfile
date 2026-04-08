@@ -21,7 +21,7 @@ RUN test -f openenv.yaml && echo "openenv.yaml OK"
 
 # Environment variables expected by hackathon grader / OpenEnv
 ENV API_BASE_URL=""
-ENV MODEL_NAME="gpt-4o-mini"
+ENV MODEL_NAME=""
 ENV HF_TOKEN=""
 ENV API_KEY=""
 ENV OPENAI_API_KEY=""

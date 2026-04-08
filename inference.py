@@ -12,7 +12,7 @@ STDOUT FORMAT (required by hackathon grader):
 
 Environment variables:
     API_BASE_URL     — LLM proxy base URL (hackathon-injected)
-    MODEL_NAME       — model identifier (default: gpt-4o-mini)
+    MODEL_NAME       — model identifier (default: "")
     HF_TOKEN         — HuggingFace / API key (hackathon-injected)
     API_KEY          — alternative API key name
     OPENAI_API_KEY   — fallback for local dev
@@ -20,6 +20,7 @@ Environment variables:
 
 Runtime target: < 20 min on 2 vCPU / 8GB RAM (5 episodes × 3 tasks = 15 total)
 """
+
 
 import os
 import sys
@@ -38,13 +39,19 @@ logging.basicConfig(
 logger = logging.getLogger("inference")
 
 # ── Mandatory environment variables (per hackathon spec) ─────────────────────
-API_KEY: Optional[str] = os.getenv("HF_TOKEN") or os.getenv("API_KEY") or os.getenv("OPENAI_API_KEY")
-API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.openai.com/v1")
-MODEL_NAME: str = os.getenv("MODEL_NAME", "gpt-4o-mini")
-EPISODES_PER_TASK: int = int(os.getenv("EPISODES_PER_TASK", "5"))
-BENCHMARK: str = "rl-cas"
+# API_KEY: Optional[str] = os.getenv("HF_TOKEN") or os.getenv("API_KEY") or os.getenv("OPENAI_API_KEY")
+# API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.openai.com/v1")
+# MODEL_NAME: str = os.getenv("MODEL_NAME", "")
+# EPISODES_PER_TASK: int = int(os.getenv("EPISODES_PER_TASK", "5"))
+# BENCHMARK: str = "rl-cas"
 
 sys.path.insert(0, os.path.dirname(__file__))
+
+from src.core.constants import BENCHMARK
+from src.core.constants import EPISODES_PER_TASK
+from src.core.constants import API_KEY
+from src.core.constants import API_BASE_URL
+from src.core.constants import MODEL_NAME
 
 from src.core.constants import action_registry
 from src.service.data.query_repository import QueryRepository
@@ -103,7 +110,7 @@ def _make_llm_engine():
         from src.service.orchestration.openai_engine import OpenAIDecisionEngine
         engine = OpenAIDecisionEngine(
             api_key=API_KEY,
-            base_url=API_BASE_URL if API_BASE_URL != "https://api.openai.com/v1" else None,
+            base_url=API_BASE_URL,
             model=MODEL_NAME,
         )
         logger.info(f"LLM engine ready (base_url={API_BASE_URL}, model={MODEL_NAME})")
