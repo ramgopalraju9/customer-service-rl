@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """
-inference.py — FINAL CLEAN VERSION
+inference.py — ENGINE INTEGRATED VERSION
 
-✔ Uses REAL customer query for LLM
-✔ Calls LiteLLM proxy correctly
-✔ Calls HF backend (/reset, /step)
-✔ No hacks / no hardcoded prompts
-✔ No crashes
-✔ Score strictly in (0,1)
+✔ Uses OpenAIDecisionEngine properly
+✔ Converts observation → CustomerServiceState
+✔ Uses LiteLLM proxy via engine
+✔ No hacks / no manual LLM calls
+✔ Proper agent architecture
 """
 
 import os
@@ -24,6 +23,8 @@ logger = logging.getLogger("inference")
 sys.path.insert(0, os.path.dirname(__file__))
 
 from src.core.constants import BENCHMARK, action_registry
+from src.schemas.environment import CustomerServiceState
+from src.service.orchestration.openai_engine import OpenAIDecisionEngine
 
 # ─────────────────────────────────────────────
 # ENV CONFIG
@@ -34,18 +35,13 @@ BACKEND_BASE_URL = os.getenv(
     "https://ramgopalraju-metathon.hf.space"
 )
 
-API_KEY = os.getenv("API_KEY") or os.getenv("HF_TOKEN")
-API_BASE_URL = os.getenv("API_BASE_URL")
-MODEL_NAME = os.getenv("MODEL_NAME", "gpt-3.5-turbo")
-
-# force safe model
-if not MODEL_NAME or "gpt-4o" in MODEL_NAME:
-    MODEL_NAME = "gpt-3.5-turbo"
-
 print(f"[DEBUG] BACKEND={BACKEND_BASE_URL}", flush=True)
-print(f"[DEBUG] API_KEY present={bool(API_KEY)}", flush=True)
-print(f"[DEBUG] API_BASE_URL={API_BASE_URL}", flush=True)
-print(f"[DEBUG] MODEL_NAME={MODEL_NAME}", flush=True)
+
+# ─────────────────────────────────────────────
+# INIT ENGINE (THIS USES API_BASE_URL CORRECTLY)
+# ─────────────────────────────────────────────
+
+_llm_engine = OpenAIDecisionEngine()
 
 # ─────────────────────────────────────────────
 # LOGGING
@@ -70,37 +66,21 @@ def log_end(success, steps, score, rewards):
     )
 
 # ─────────────────────────────────────────────
-# LLM CALL (REAL QUERY → PROXY)
+# CONVERT OBS → STATE
 # ─────────────────────────────────────────────
 
-def call_llm(customer_query: str):
-    if not API_KEY or not API_BASE_URL:
-        return None
-
-    try:
-        payload = {
-            "model": MODEL_NAME,
-            "messages": [
-                {"role": "user", "content": customer_query}
-            ]
-        }
-
-        headers = {
-            "Authorization": f"Bearer {API_KEY}",
-            "Content-Type": "application/json"
-        }
-
-        res = requests.post(
-            f"{API_BASE_URL}/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=10
-        )
-
-        return res.json()
-
-    except Exception as e:
-        return None
+def build_state(obs: dict) -> CustomerServiceState:
+    return CustomerServiceState(
+        query_text=obs.get("query_text"),
+        query_category=obs.get("category"),
+        customer_tier=obs.get("customer_tier"),
+        urgency_score=obs.get("urgency"),
+        step_count=obs.get("step_count"),
+        max_steps=obs.get("max_steps"),
+        tools_invoked_names=obs.get("tools_invoked", []),
+        tool_results=obs.get("tool_results", []),
+        resolution_status=obs.get("resolution_status"),
+    )
 
 # ─────────────────────────────────────────────
 # EPISODE
@@ -111,10 +91,9 @@ def run_episode(task_name: str):
     steps = 0
     success = False
 
-    log_start(task_name, BENCHMARK, MODEL_NAME)
+    log_start(task_name, BENCHMARK, "openai_engine")
 
     try:
-        # RESET
         res = requests.post(f"{BACKEND_BASE_URL}/reset", json={}, timeout=10)
         res.raise_for_status()
         data = res.json()
@@ -123,26 +102,19 @@ def run_episode(task_name: str):
 
         while not done and steps < 5:
             error_str = None
-            action_id = 7  # safe fallback
+            action_id = 7
 
-            # ✅ REAL LLM CALL
             try:
                 obs = data.get("observation", {})
-                customer_query = obs.get("customer_query", "Help the customer")
+                state = build_state(obs)
 
-                llm_response = call_llm(customer_query)
-
-                # simple safe mapping
-                if llm_response and "error" not in llm_response:
-                    action_id = 0
-                else:
-                    action_id = 7
+                decision = _llm_engine.decide(state)
+                action_id = int(decision.get("action_id", 7))
 
             except Exception as e:
-                error_str = f"llm_error:{str(e)}"
+                error_str = f"engine_error:{str(e)}"
                 action_id = 7
 
-            # STEP
             res = requests.post(
                 f"{BACKEND_BASE_URL}/step",
                 json={"action": {"action_id": action_id}},
@@ -165,13 +137,11 @@ def run_episode(task_name: str):
 
         success = done
 
-    except Exception:
+    except Exception as e:
+        logger.error(f"Episode failed: {e}")
         success = False
 
-    # ─────────────────────────────────────────
-    # STRICT SCORE FIX
-    # ─────────────────────────────────────────
-
+    # scoring (same safe version)
     if rewards:
         raw = sum(rewards)
         norm = raw / (abs(raw) + 1.0)
